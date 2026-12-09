@@ -13,6 +13,19 @@ Python · Streamlit · PostgreSQL · SQLAlchemy · Plotly · Folium · Docker  (
 
 Nota: una migración sin `--reset` no agrega las restricciones CHECK/índices a tablas ya existentes; para tenerlas usa `--reset`.
 
+## Alta de un familiar y un cuidador
+
+Ejecuta estos comandos con la configuración de la misma base de datos que usa la aplicación. Sustituye los IDs de ejemplo por los registros autorizados.
+
+```sh
+python crear_perfil.py familiar familiar1 "Nombre del familiar" 42
+python crear_perfil.py cuidador cuidador1 "Nombre del cuidador" 17
+```
+
+Para el familiar, el ID corresponde a la persona adulta mayor vinculada. Para el cuidador, corresponde a su ficha en el catálogo. Cada comando solicita la contraseña en privado y guarda su hash. Si el usuario ya existe, el alta se rechaza.
+
+El familiar puede consultar el programa, la salud y las solicitudes de la persona vinculada. El cuidador tiene acceso al programa, la salud y las solicitudes de las personas que tenga asignadas o en atención. Ambos roles requieren iniciar sesión y aceptar el aviso de privacidad vigente.
+
 ## Seguridad y privacidad (CID)
 - **Confidencialidad:** login, roles (coordinación / familiar / cuidador), mínimo privilegio, cifrado de teléfonos (Fernet), aviso de privacidad + consentimiento versionado, ARCO.
 - **Integridad:** restricciones CHECK en BD, validación de formularios, bitácora encadenada con SHA-256 (detecta alteración o borrado).
