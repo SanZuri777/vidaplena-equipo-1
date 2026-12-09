@@ -606,9 +606,12 @@ def style_fig(fig, height=340):
         height=height, margin=dict(l=10, r=10, t=50, b=10),
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
         font=dict(family="Inter, sans-serif", color="#33415C"),
-        title=dict(font=dict(size=15, color=NAVY)),
         legend=dict(orientation="h", y=1.02, yanchor="bottom", x=1, xanchor="right", title_text=""),
         colorway=PALETA)
+    if fig.layout.title.text:
+        fig.update_layout(title_font=dict(size=15, color=NAVY))
+    else:
+        fig.update_layout(title_text="")
     fig.update_xaxes(gridcolor="#E8EDF5", automargin=True)
     fig.update_yaxes(gridcolor="#E8EDF5")
     return fig

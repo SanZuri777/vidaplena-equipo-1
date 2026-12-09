@@ -61,7 +61,11 @@ for p in sorted(paginas):
         grafica = json.loads(a2.get("plotly_chart")[1].proto.spec)
         check("9a El título del gráfico circular queda fuera del área de la leyenda",
               any(m.value == "#### Solicitudes por estatus" for m in a2.markdown)
-              and not grafica["layout"].get("title", {}).get("text") and grafica["layout"]["legend"]["y"] < 0)
+              and grafica["layout"]["title"]["text"] == "" and grafica["layout"]["legend"]["y"] < 0)
+    if p == "observatorio":
+        graficas = [json.loads(g.proto.spec) for g in a2.get("plotly_chart")]
+        check("9b Las gráficas del Observatorio usan solo el encabezado visible",
+              bool(graficas) and all(g["layout"]["title"]["text"] == "" for g in graficas))
 
 # familiar: mínimo privilegio
 at = login(nueva(), "familiar2", cred["familiar2"]); at = aceptar(at)
