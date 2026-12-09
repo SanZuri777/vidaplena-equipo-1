@@ -1,34 +1,32 @@
 import seguridad as _seg
 _seg.requiere("matching")
 from datetime import datetime
+from html import escape
 
 import folium
 import plotly.graph_objects as go
 import streamlit as st
 from streamlit_folium import st_folium
 
-from core import (BLUE, COND_ESP, ESPECIALIDADES, PALETA, PRIORIDADES, SERVICIOS_SOL, TEAL,
-                  adulto_activo, badge, compat_especialidad, condiciones_texto, estrellas, insert_row, load, mapa_base, page_header,
+from core import (BLUE, COND_ESP, CRITERIOS_MATCH, ESPECIALIDADES, HORAS_MATCH, PALETA, PRIORIDADES, SERVICIOS_SOL, TEAL,
+                  adulto_activo, badge, compat_especialidad, condiciones_texto, insert_row, load, mapa_base, page_header,
                   ranking_cuidadores, style_fig, with_alcaldia)
 
 page_header("Match Inteligente",
-            "Recomendación del cuidador ideal según cercanía, especialidad, calificación y experiencia", "🤝")
+            "Recomendación según experiencia, costo, traslado y continuidad del cuidado", "🤝")
 with st.expander("ℹ️ ¿Cómo funciona el Match Inteligente?"):
     st.markdown("""
-El sistema califica a cada cuidador **disponible** de 0 a 100 combinando cuatro criterios (los pesos se pueden ajustar):
+Usa las barras de **Importancia de los criterios** para ordenar las recomendaciones según tus necesidades.
+Cada barra va de **0** (ignorar el criterio) a **5** (máxima importancia). Si todas tienen el mismo
+valor mayor que cero, se aplican los porcentajes base. Cada candidato recibe una calificación de 0 a 5 por criterio.
 
-| Criterio | Peso inicial | Cómo se calcula |
-|---|---|---|
-| **Cercanía** | 40 % | 100 % si vive junto a la persona; baja de forma lineal y llega a 0 a 15 km o más |
-| **Especialidad** | 30 % | 100 % si coincide con la necesidad de salud · 70 % si es Geriatría · 30 % si es otra |
-| **Calificación** | 20 % | De 3 a 5 estrellas (3 = 0 %, 5 = 100 %) |
-| **Experiencia** | 10 % | Años de experiencia; 10 años o más = 100 % |
+- **Experiencia:** años registrados, hasta 10, ajustados por la compatibilidad de la especialidad con el cuidado requerido.
+- **Costo:** se multiplica la tarifa por hora por las horas previstas. Un costo de 200 MXN o menos
+  recibe 5 puntos. Un costo de 2,000 MXN o más recibe 0 puntos.
+- **Traslado:** distancia en línea recta a 20 km/h. La escala va de 5 a 0 en 60 minutos. El tiempo es aproximado.
+- **Continuidad:** 5 si hay una asignación activa para esta persona, 3 si ya hubo una completada y 0 si no hay antecedente.
 
-**La especialidad se sugiere según la condición principal:** Hipertensión y Diabetes → Enfermería · Movilidad reducida → Fisioterapia ·
-Demencia / Alzheimer → Cuidado de demencia · Sin condición crónica → Acompañamiento.
-
-Como el puntaje suma los cuatro criterios, un cuidador muy cercano y bien calificado puede superar a uno de la especialidad ideal.
-Por eso cada tarjeta indica si la especialidad es ideal, compatible o distinta, y al asignar una especialidad distinta se pide el motivo.
+La especialidad requerida se sugiere según la condición principal. Para asignar una especialidad distinta, registra un motivo.
 """)
 a = adulto_activo()
 cu = with_alcaldia(load("cuidadores"))
@@ -41,13 +39,21 @@ with c1:
     esp_def = COND_ESP.get(a.condicion, "Acompañamiento")
     esp = st.selectbox("Especialidad requerida", ESPECIALIDADES, index=ESPECIALIDADES.index(esp_def),
                        help="Se sugiere automáticamente según la condición del adulto mayor.")
+    horas = st.number_input("Horas previstas de cuidado", min_value=1, max_value=168, value=HORAS_MATCH)
 with c2:
-    with st.expander("⚙️ Ajustar importancia de los criterios", expanded=True):
-        pesos = dict(
-            dist=st.slider("Cercanía", 0, 100, 40), esp=st.slider("Especialidad", 0, 100, 30),
-            cal=st.slider("Calificación", 0, 100, 20), exp=st.slider("Experiencia", 0, 100, 10))
+    with st.expander("Importancia de los criterios", expanded=True):
+        st.caption("0 = ignorar el criterio · 5 = máxima importancia")
+        prioridades = {
+            clave: st.slider(f"{etiqueta} · peso base {peso:.0%}", 0, 5, 3, step=1,
+                             key=f"match_prioridad_{clave}")
+            for clave, (etiqueta, peso) in CRITERIOS_MATCH.items()
+        }
 
-rk = ranking_cuidadores(a, cu, esp, pesos)
+if not any(prioridades.values()):
+    st.info("Sube al menos una barra para ver recomendaciones.")
+    st.stop()
+
+rk = ranking_cuidadores(a, cu, esp, load("solicitudes"), horas, prioridades=prioridades)
 if rk.empty:
     st.warning("No hay cuidadores disponibles.")
     st.stop()
@@ -60,11 +66,15 @@ with col_l:
         with st.container(border=True):
             h1, h2 = st.columns([3, 1])
             _et, _tn, _ = compat_especialidad(r.especialidad, esp)
-            h1.markdown(f"**{i}. {r.nombre}**  \n{badge(_et, _tn)}<br>{r.alcaldia} · {r.especialidad} · "
-                        f"<span style='color:#F2A93B'>{estrellas(r.calificacion)}</span> {r.calificacion} · "
-                        f"{r.experiencia_anios} años · a {r.distancia_km:.1f} km", unsafe_allow_html=True)
-            h2.markdown(f"<div style='text-align:center'><small>Puntaje</small><br><span style='font-size:1.7rem;font-weight:800;color:#0B2A6B'>{r.score:.0f}</span><small>/100</small></div>", unsafe_allow_html=True)
-            st.progress(min(r.score / 100, 1.0))
+            h1.markdown(f"**{i}. {r.nombre}**  \n{badge(_et, _tn)}<br>{r.alcaldia} · {escape(str(r.especialidad))} · "
+                        f"{r.experiencia_anios} años<br>Est. ${r.costo_total:,.0f} MXN · {r.traslado_min:.0f} min",
+                        unsafe_allow_html=True)
+            h2.metric("Puntaje", f"{r.score:.2f}/5")
+            st.progress(r.score / 5)
+            with st.expander("Calificaciones por criterio"):
+                for clave, (etiqueta, _) in CRITERIOS_MATCH.items():
+                    nota = getattr(r, f"s_{clave}")
+                    st.progress(nota / 5, text=f"{etiqueta}: {nota}/5")
             if st.button("Asignar este cuidador", key=f"asig_{r.id}", type="primary" if i == 1 else "secondary"):
                 st.session_state["pend_asig"] = int(r.id)
 
@@ -105,10 +115,10 @@ with col_l:
 with col_r:
     nombres = [n.split()[0] + " " + n.split()[-1] for n in top.nombre]
     fig = go.Figure()
-    for k, lab, colr in [("p_dist", "Cercanía", PALETA[0]), ("p_esp", "Especialidad", PALETA[1]),
-                         ("p_cal", "Calificación", PALETA[3]), ("p_exp", "Experiencia", PALETA[4])]:
-        fig.add_bar(y=nombres, x=top[k], name=lab, orientation="h", marker_color=colr)
-    fig.update_layout(barmode="stack", title="Composición del puntaje", yaxis=dict(autorange="reversed"))
+    for (clave, (etiqueta, _)), color in zip(CRITERIOS_MATCH.items(), PALETA):
+        fig.add_bar(y=nombres, x=top[f"p_{clave}"], name=etiqueta, orientation="h", marker_color=color)
+    fig.update_layout(barmode="stack", title="Composición del puntaje",
+                      xaxis=dict(range=[0, 5], dtick=1), yaxis=dict(autorange="reversed"))
     st.plotly_chart(style_fig(fig, 320), use_container_width=True)
 
     m = mapa_base(a.lat, a.lon, 12)

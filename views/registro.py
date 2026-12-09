@@ -42,7 +42,8 @@ with t1:
         c1, c2 = st.columns(2)
         nombre = c1.text_input("Nombre completo *")
         edad = c2.number_input("Edad *", 60, 110, 70)
-        sexo = c1.selectbox("Género", ["F", "M"], format_func=lambda x: "Mujer" if x == "F" else "Hombre")
+        generos = {"F": "Mujer", "M": "Hombre", "N": "Prefiero no decirlo"}
+        sexo = c1.selectbox("Género", list(generos), format_func=generos.get)
         alc = c2.selectbox("Alcaldía *", al.nombre.sort_values().tolist())
         tel = c1.text_input("Teléfono (10 dígitos)")
         conds = c2.multiselect("Condiciones de salud (puedes elegir varias)", CONDICIONES,
@@ -95,7 +96,8 @@ with t2:
         nombre_c = n1.text_input("Nombre completo *")
         tel_c = n2.text_input("Teléfono (10 dígitos)")
         alc_c = n1.selectbox("Alcaldía *", al.nombre.sort_values().tolist(), key="alc_c")
-        esp = n2.selectbox("Especialidad", ESPECIALIDADES)
+        especialidades = n2.multiselect("Especialidades", ESPECIALIDADES, placeholder="Selecciona una o más")
+        otra_esp = n2.text_input("Otra especialidad (opcional)", max_chars=150)
         exp = n1.number_input("Años de experiencia", 0, 50, 3)
         tar = n2.number_input("Tarifa por hora (MXN)", 50, 500, 120, 10)
         if st.form_submit_button("Registrar cuidador", type="primary"):
@@ -104,10 +106,16 @@ with t2:
                 st.warning("Escribe el nombre completo.")
             elif tel_c.strip() and not _tel_ok(tel_c):
                 st.warning("El teléfono debe tener 10 dígitos.")
+            elif not especialidades and not otra_esp.strip():
+                st.warning("Selecciona al menos una especialidad o escribe otra.")
+            elif ";" in otra_esp:
+                st.warning("Escribe una sola especialidad adicional, sin punto y coma.")
             elif _duplicado(cuid, nombre_c, aid):
                 st.warning("Ya existe un cuidador con ese nombre en esa alcaldía.")
             else:
-                insert_row("cuidadores", nombre=nombre_c.strip(), alcaldia_id=aid, especialidad=esp,
+                if otra_esp.strip() and otra_esp.strip().casefold() not in {esp.casefold() for esp in especialidades}:
+                    especialidades.append(otra_esp.strip())
+                insert_row("cuidadores", nombre=nombre_c.strip(), alcaldia_id=aid, especialidad="; ".join(especialidades),
                            experiencia_anios=int(exp), calificacion=4.0, tarifa_hora=float(tar), disponible=True,
                            telefono=_seg.cifrar(tel_c.strip()[:30]), lat=la, lon=lo)
                 st.success("Cuidador registrado y disponible para el matching.")

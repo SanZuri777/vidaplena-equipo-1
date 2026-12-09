@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 from sqlalchemy import (Boolean, CheckConstraint, Column, Date, DateTime, Float,
-                        ForeignKey, Index, Integer, LargeBinary, MetaData, String, Table,
+                        ForeignKey, Index, Integer, LargeBinary, MetaData, String, Table, Text,
                         create_engine, insert, select, update)
 from sqlalchemy.exc import OperationalError
 
@@ -128,7 +128,7 @@ Table("cuidadores", metadata,
       Column("id", Integer, primary_key=True),
       Column("nombre", String(120), nullable=False),
       Column("alcaldia_id", Integer, ForeignKey("alcaldias.id")),
-      Column("especialidad", String(40)),
+      Column("especialidad", Text),
       Column("experiencia_anios", Integer),
       Column("calificacion", Float),
       Column("tarifa_hora", Float),
@@ -228,6 +228,11 @@ def _asegurar_columnas(eng):
             if "otras_condiciones" not in cols:
                 with eng.begin() as conn:
                     conn.execute(text("ALTER TABLE adultos ADD COLUMN otras_condiciones VARCHAR(300)"))
+        if eng.dialect.name == "postgresql" and insp.has_table("cuidadores"):
+            columnas = {col["name"]: col["type"] for col in insp.get_columns("cuidadores")}
+            if getattr(columnas["especialidad"], "length", None) is not None:
+                with eng.begin() as conn:
+                    conn.execute(text("ALTER TABLE cuidadores ALTER COLUMN especialidad TYPE TEXT"))
     except Exception:
         traceback.print_exc()
 
@@ -382,48 +387,68 @@ def clasif_glucosa(g):
     return "Normal", "ok"
 
 
-def ranking_cuidadores(adulto, cuid, esp_req, pesos):
-    """Puntaje 0-100 combinando cercanía, especialidad, calificación y experiencia."""
+CRITERIOS_MATCH = {
+    "experiencia": ("Experiencia en cuidados similares", 0.35),
+    "costo": ("Costo total aproximado", 0.25),
+    "traslado": ("Tiempo de traslado", 0.20),
+    "continuidad": ("Continuidad del cuidado", 0.20),
+}
+HORAS_MATCH = 4
+
+
+def ranking_cuidadores(adulto, cuid, esp_req, solicitudes, horas=HORAS_MATCH, prioridades=None):
+    """Combina calificaciones enteras de 0 a 5 con pesos base y prioridades opcionales."""
     c = cuid[cuid.disponible].copy()
     if c.empty:
         return c
     c["distancia_km"] = haversine(adulto.lat, adulto.lon, c.lat.values, c.lon.values)
-    c["s_dist"] = np.clip(1 - c.distancia_km / 15, 0, 1)
-    c["s_esp"] = np.where(c.especialidad == esp_req, 1.0,
-                          np.where(c.especialidad == "Geriatría", 0.7, 0.3))
-    c["s_cal"] = np.clip((c.calificacion - 3) / 2, 0, 1)
-    c["s_exp"] = np.clip(c.experiencia_anios / 10, 0, 1)
-    tot = sum(pesos.values()) or 1
-    w = {k: v / tot for k, v in pesos.items()}
-    for k in ["dist", "esp", "cal", "exp"]:
-        c[f"p_{k}"] = 100 * w[k] * c[f"s_{k}"]
-    c["score"] = c[["p_dist", "p_esp", "p_cal", "p_exp"]].sum(axis=1)
-    return c.sort_values("score", ascending=False)
+    c["costo_total"] = c.tarifa_hora * horas
+    c["traslado_min"] = c.distancia_km * 3  # 20 km/h en línea recta
+    compatibilidad = c.especialidad.map(lambda esp: compat_especialidad(esp, esp_req)[2])
+    c["s_experiencia"] = 5 * (c.experiencia_anios / 10).clip(0, 1) * compatibilidad
+    c["s_costo"] = 5 * ((2000 - c.costo_total) / 1800).clip(0, 1)
+    c["s_traslado"] = 5 * (1 - c.traslado_min / 60).clip(0, 1)
+    previas = solicitudes[solicitudes.adulto_id == adulto.id]
+    activos = previas.loc[previas.estatus.isin(["Asignada", "En curso"]), "cuidador_id"]
+    concluidos = previas.loc[previas.estatus == "Completada", "cuidador_id"]
+    c["s_continuidad"] = np.select([c.id.isin(activos), c.id.isin(concluidos)], [5, 3], default=0)
+    pesos = {clave: peso * (prioridades[clave] if prioridades is not None else 1)
+             for clave, (_, peso) in CRITERIOS_MATCH.items()}
+    total_pesos = sum(pesos.values())
+    if not total_pesos:
+        raise ValueError("Al menos un criterio debe tener una prioridad mayor que cero.")
+    aportes = []
+    for criterio, peso in pesos.items():
+        nota, aporte = f"s_{criterio}", f"p_{criterio}"
+        c[nota] = np.floor(c[nota].fillna(0) + 0.5).astype(int)
+        c[aporte] = c[nota] * peso / total_pesos
+        aportes.append(aporte)
+    c["score"] = c[aportes].sum(axis=1).round(2)
+    return c.sort_values(["score", "distancia_km", "id"], ascending=[False, True, True])
 
 
-PESOS_DEFAULT = dict(dist=40, esp=30, cal=20, exp=10)
+def especialidades_cuidador(valor):
+    return [esp.strip() for esp in valor.split(";") if esp.strip()] if isinstance(valor, str) else []
 
 
 def compat_especialidad(esp_cuidador: str, esp_req: str):
     """(etiqueta, tono, puntos 0-1) de qué tan bien encaja la especialidad del cuidador."""
-    if esp_cuidador == esp_req:
+    especialidades = especialidades_cuidador(esp_cuidador)
+    if esp_req.casefold() in {esp.casefold() for esp in especialidades}:
         return "Especialidad ideal", "ok", 1.0
-    if esp_cuidador == "Geriatría":
+    if "Geriatría" in especialidades:
         return "Compatible (geriatría)", "info", 0.7
     return "Especialidad distinta", "warn", 0.3
 
 
-def explicar_match(adulto, cuidador, pesos=None):
+def explicar_match(adulto, cuidador, solicitudes):
     """Desglose del puntaje del Match Inteligente para un adulto y un cuidador concretos."""
-    import pandas as _pd
-    pesos = pesos or PESOS_DEFAULT
     req = COND_ESP.get(adulto.condicion, "Acompañamiento")
-    fila = _pd.DataFrame([cuidador]).assign(disponible=True)
-    r = ranking_cuidadores(adulto, fila, req, pesos).iloc[0]
+    fila = pd.DataFrame([cuidador]).assign(disponible=True)
+    r = ranking_cuidadores(adulto, fila, req, solicitudes).iloc[0]
     etiqueta, tono, _ = compat_especialidad(cuidador["especialidad"], req)
     return dict(requerida=req, etiqueta=etiqueta, tono=tono, distancia=float(r.distancia_km), score=float(r.score),
-                partes={"Cercanía": float(r.p_dist), "Especialidad": float(r.p_esp),
-                        "Calificación": float(r.p_cal), "Experiencia": float(r.p_exp)})
+                partes={k: float(r[f"p_{k}"]) for k in CRITERIOS_MATCH})
 
 
 # ------------------------------------------------------------------

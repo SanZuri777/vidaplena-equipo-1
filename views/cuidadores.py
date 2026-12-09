@@ -1,10 +1,11 @@
 import seguridad as _seg
 _seg.requiere("cuidadores")
 from datetime import datetime
+from html import escape
 
 import streamlit as st
 
-from core import (ESPECIALIDADES, adulto_activo, badge, enlaces_rapidos, estrellas, insert_row,
+from core import (ESPECIALIDADES, adulto_activo, badge, enlaces_rapidos, especialidades_cuidador, estrellas, insert_row,
                   kpi_row, load, page_header, selector_alcaldia, TODA, with_alcaldia)
 
 ESP_SERVICIO = {"Geriatría": "Apoyo en actividades diarias", "Enfermería": "Enfermería a domicilio",
@@ -17,14 +18,17 @@ cu = with_alcaldia(load("cuidadores"))
 
 f1, f2, f3, f4 = st.columns([1.3, 1.3, 1, 1])
 alc = selector_alcaldia(sorted(cu.alcaldia.unique()), "_w_alc_cu")
-esp = f2.selectbox("Especialidad", ["Todas"] + ESPECIALIDADES)
+especialidades = sorted(set(ESPECIALIDADES).union(
+    esp for valor in cu.especialidad for esp in especialidades_cuidador(valor)
+))
+esp = f2.selectbox("Especialidad", especialidades, index=None, placeholder="Todas")
 cal = f3.slider("Calificación mínima", 3.0, 5.0, 3.5, 0.1)
 solo = f4.toggle("Solo disponibles", value=True)
 q = st.text_input("Buscar cuidador", placeholder="Nombre…")
 
 d = cu[cu.calificacion >= cal]
 if alc != TODA: d = d[d.alcaldia == alc]
-if esp != "Todas": d = d[d.especialidad == esp]
+if esp is not None: d = d[d.especialidad.map(lambda valor: esp in especialidades_cuidador(valor))]
 if solo: d = d[d.disponible]
 if q: d = d[d.nombre.str.contains(q, case=False)]
 d = d.sort_values("calificacion", ascending=False)
@@ -43,7 +47,7 @@ for fila in range(0, len(vista), 3):
     for col, r in zip(cols, vista.iloc[fila: fila + 3].itertuples()):
         with col, st.container(border=True):
             st.markdown(f"**{r.nombre}**")
-            st.markdown(f"{r.alcaldia} · {r.especialidad}<br>"
+            st.markdown(f"{r.alcaldia} · {escape(str(r.especialidad))}<br>"
                         f"<span style='color:#F2A93B'>{estrellas(r.calificacion)}</span> {r.calificacion} · "
                         f"{r.experiencia_anios} años · ${r.tarifa_hora:.0f}/h<br>"
                         f"{badge('Disponible' if r.disponible else 'Ocupado', 'ok' if r.disponible else 'warn')}",
@@ -52,7 +56,8 @@ for fila in range(0, len(vista), 3):
                 ahora = datetime.now()
                 insert_row("solicitudes", adulto_id=int(a.id), cuidador_id=int(r.id),
                            fecha_solicitud=ahora, fecha_asignacion=ahora,
-                           tipo_servicio=ESP_SERVICIO.get(r.especialidad, "Acompañamiento"),
+                           tipo_servicio=next((ESP_SERVICIO[e] for e in especialidades_cuidador(r.especialidad)
+                                               if e in ESP_SERVICIO), "Acompañamiento"),
                            prioridad="Media", estatus="Asignada", notas="Solicitud directa desde el catálogo")
                 st.toast(f"Solicitud creada: {r.nombre} → {a.nombre}", icon="✅")
 

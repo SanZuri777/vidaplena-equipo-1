@@ -1,5 +1,7 @@
 import seguridad as _seg
 _seg.requiere("mapa_interactivo")
+from html import escape
+
 import folium
 import streamlit as st
 from folium.plugins import HeatMap, MarkerCluster
@@ -46,7 +48,7 @@ if v_cu:
     g = folium.FeatureGroup(name="Cuidadores").add_to(m)
     for r in cu.itertuples():
         folium.CircleMarker([r.lat, r.lon], radius=7, color="#2E9E6B" if r.disponible else "#999999", fill=True,
-                            fill_opacity=.9, tooltip=f"{r.nombre} · {r.especialidad}").add_to(g)
+                            fill_opacity=.9, tooltip=f"{r.nombre} · {escape(str(r.especialidad))}").add_to(g)
 if v_sv:
     g = folium.FeatureGroup(name="Servicios").add_to(m)
     for r in sv.itertuples():

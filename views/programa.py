@@ -1,13 +1,15 @@
 import seguridad as _seg
 _seg.requiere("programa")
 from datetime import date, datetime
+from html import escape
 
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from core import (BLUE, PLANTILLA_AGENDA, TEAL, adulto_activo, badge, condiciones_texto, insert_many,
-                  insert_row, load, page_header, explicar_match, tabla, ranking_cuidadores, compat_especialidad, COND_ESP, PESOS_DEFAULT, with_alcaldia, solicitudes_full, style_fig, update_row)
+from core import (BLUE, CRITERIOS_MATCH, HORAS_MATCH, PLANTILLA_AGENDA, TEAL, adulto_activo, badge,
+                  compat_especialidad, condiciones_texto, explicar_match, insert_many, insert_row, load,
+                  page_header, ranking_cuidadores, solicitudes_full, style_fig, tabla, update_row, with_alcaldia)
 
 page_header("Programa de Cuidados", "Agenda personalizada de actividades, medicamentos y recordatorios", "🗓️")
 a = adulto_activo()
@@ -68,30 +70,30 @@ with col_b:
         s = mias.iloc[-1]
         cu_all = with_alcaldia(load("cuidadores"))
         cr = cu_all[cu_all.id == s.cuidador_id].iloc[0]
-        ex = explicar_match(a, cr)
+        ex = explicar_match(a, cr, sol)
         st.markdown(f"<div class='vp-card'><h4>Cuidador asignado</h4>{s.cuidador}<br>"
                     f"{badge(s.estatus, 'ok')} <small>{s.tipo_servicio}</small><br>"
-                    f"{badge(cr.especialidad, 'info')} {badge(ex['etiqueta'], ex['tono'])}<br>"
-                    f"<small>Puntaje de match: <b>{ex['score']:.0f}/100</b> · a {ex['distancia']:.1f} km</small></div>",
+                    f"{badge(escape(str(cr.especialidad)), 'info')} {badge(ex['etiqueta'], ex['tono'])}<br>"
+                    f"<small>Puntaje de match: <b>{ex['score']:.2f}/5</b> · a {ex['distancia']:.1f} km</small></div>",
                     unsafe_allow_html=True)
         with st.expander("¿Por qué este cuidador?", expanded=ex["tono"] == "warn"):
             st.markdown(f"**Necesidad de {a.nombre.split()[0]}:** {a.condicion} → se recomienda especialidad "
                         f"**{ex['requerida']}**.  \n**Cuidador asignado:** {cr.especialidad}.")
-            tabla(pd.DataFrame({"Criterio": list(ex["partes"]),
-                                       "Peso": [f"{PESOS_DEFAULT[k]} %" for k in ["dist", "esp", "cal", "exp"]],
-                                       "Puntos": [round(v, 1) for v in ex["partes"].values()]}))
+            st.caption(f"El costo estimado usa {HORAS_MATCH} horas de cuidado.")
+            tabla(pd.DataFrame({
+                "Criterio": [etiqueta for etiqueta, _ in CRITERIOS_MATCH.values()],
+                "Peso": [f"{peso:.0%}" for _, peso in CRITERIOS_MATCH.values()],
+                "Puntos": [round(v, 2) for v in ex["partes"].values()],
+            }))
             if ex["tono"] == "warn":
-                rk = ranking_cuidadores(a, cu_all, ex["requerida"], PESOS_DEFAULT)
-                ideal = rk[rk.especialidad == ex["requerida"]].head(1)
+                rk = ranking_cuidadores(a, cu_all, ex["requerida"], sol)
+                ideal = rk[rk.especialidad.map(lambda esp: compat_especialidad(esp, ex["requerida"])[1] == "ok")].head(1)
                 st.warning(f"La especialidad del cuidador no coincide con la recomendada para {a.condicion}. "
-                           f"El puntaje total combina cercanía ({PESOS_DEFAULT['dist']} %), especialidad "
-                           f"({PESOS_DEFAULT['esp']} %), calificación y experiencia, por lo que un cuidador cercano y "
-                           "bien calificado puede quedar asignado aunque su especialidad sea otra. "
                            "Si el caso requiere atención clínica, conviene reasignar.")
                 if len(ideal):
                     i0 = ideal.iloc[0]
                     st.caption(f"Mejor opción con la especialidad recomendada: {i0.nombre} "
-                               f"({i0.score:.0f}/100, a {i0.distancia_km:.1f} km).")
+                               f"({i0.score:.2f}/5, a {i0.distancia_km:.1f} km).")
             elif ex["tono"] == "info":
                 st.info("Geriatría es una especialidad general: cubre la necesidad, aunque no es la específica.")
             else:
