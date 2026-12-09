@@ -41,11 +41,15 @@ st.write("")
 
 c1, c2 = st.columns([1.6, 1])
 sem = s.set_index("fecha_solicitud").resample("W").size().reset_index(name="Solicitudes")
-c1.plotly_chart(style_fig(px.area(sem, x="fecha_solicitud", y="Solicitudes", title="Solicitudes por semana",
-                                  color_discrete_sequence=[BLUE]).update_layout(xaxis_title="")), use_container_width=True)
+c1.markdown("#### Solicitudes por semana")
+c1.plotly_chart(style_fig(px.area(sem, x="fecha_solicitud", y="Solicitudes",
+                                  color_discrete_sequence=[BLUE]).update_layout(xaxis_title=""), 410), use_container_width=True)
 est = s.groupby("estatus").size().reset_index(name="n")
-c2.plotly_chart(style_fig(px.pie(est, names="estatus", values="n", hole=.55, title="Solicitudes por estatus")),
-                use_container_width=True)
+c2.markdown("#### Solicitudes por estatus")
+estados = style_fig(px.pie(est, names="estatus", values="n", hole=.55), 410)
+estados.update_layout(legend=dict(x=.5, xanchor="center", y=-.08, yanchor="top"),
+                      margin=dict(t=12, b=105))
+c2.plotly_chart(estados, use_container_width=True)
 
 c3, c4 = st.columns(2)
 top = s.groupby("alcaldia").size().reset_index(name="Solicitudes").sort_values("Solicitudes").tail(8)

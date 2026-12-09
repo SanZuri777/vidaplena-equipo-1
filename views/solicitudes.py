@@ -2,7 +2,9 @@ import seguridad as _seg
 _seg.requiere("solicitudes")
 from datetime import datetime
 
+import pandas as pd
 import streamlit as st
+from sqlalchemy.exc import IntegrityError
 
 from core import (ESTATUS, ESTATUS_ACTIVOS, PRIORIDADES, SERVICIOS_SOL, insert_row, kpi_row, load,
                   page_header, selector_alcaldia, solicitudes_full, tabla, TODA, update_row, enlaces_rapidos)
@@ -13,6 +15,7 @@ cu = load("cuidadores")
 ad = load("adultos")
 ad = ad[ad.id.isin(_seg.permitidos_adultos())]
 es_coord = _seg.rol() == "coordinacion"
+nombres_cuidadores = cu.set_index("id").nombre
 
 kpi_row([("Pendientes", int((s.estatus == "Pendiente").sum()), "Esperan asignación", "red"),
          ("Asignadas", int((s.estatus == "Asignada").sum()), "Cuidador definido", "amber"),
@@ -37,8 +40,10 @@ with tab1:
     if alc != TODA:
         d = d[d.alcaldia == alc]
     t = d.sort_values("fecha_solicitud", ascending=False)[
-        ["id", "fecha_solicitud", "adulto", "alcaldia", "tipo_servicio", "prioridad", "estatus", "cuidador"]]
+        ["id", "fecha_solicitud", "adulto", "alcaldia", "tipo_servicio", "prioridad", "estatus", "cuidador"]].copy()
     t.columns = ["Folio", "Fecha", "Adulto mayor", "Alcaldía", "Servicio", "Prioridad", "Estatus", "Cuidador"]
+    if _seg.rol() != "cuidador":
+        t["Cuidador solicitado"] = d.cuidador_preferido_id.map(nombres_cuidadores)
     tabla(t)
     if st.download_button("Descargar CSV", t.to_csv(index=False).encode("utf-8"), "solicitudes.csv", "text/csv"):
         _seg.auditar("EXPORTAR", "solicitudes", "", f"{len(t)} filas")
@@ -73,21 +78,33 @@ if tab3 is not None:
           disp = cu[cu.disponible | (cu.id == r.cuidador_id)]
           nom = {int(i): n for i, n in zip(disp.id, disp.nombre)}
           opciones = [0] + list(nom)
-          actual = int(r.cuidador_id) if r.cuidador_id == r.cuidador_id else 0
+          actual = int(r.cuidador_id) if pd.notna(r.cuidador_id) else 0
+          preferido = int(r.cuidador_preferido_id) if pd.notna(r.cuidador_preferido_id) else 0
+          if preferido:
+              st.caption(f"Cuidador solicitado por la familia: {nombres_cuidadores.get(preferido, 'Sin ficha')}.")
+              if preferido not in nom:
+                  st.warning("El cuidador solicitado no figura entre los disponibles.")
           g1, g2 = st.columns(2)
-          nuevo_est = g1.selectbox("Estatus", ESTATUS, index=ESTATUS.index(r.estatus))
-          nuevo_cu = g2.selectbox("Cuidador", opciones, index=opciones.index(actual),
+          nuevo_est = g1.selectbox("Estatus", ESTATUS, index=ESTATUS.index(r.estatus), key=f"estatus_sol_{sid}")
+          sugerido = actual or (preferido if preferido in nom else 0)
+          nuevo_cu = g2.selectbox("Cuidador", opciones, index=opciones.index(sugerido), key=f"cuidador_sol_{sid}",
                                   format_func=lambda i: "— Sin asignar —" if i == 0 else nom[i])
           if st.button("Guardar cambios", type="primary"):
               vals = dict(estatus=nuevo_est, cuidador_id=nuevo_cu or None)
-              if nuevo_cu and r.fecha_asignacion != r.fecha_asignacion:   # NaT
+              if nuevo_est == "Pendiente":
+                  vals.update(cuidador_id=None, fecha_asignacion=None)
+              elif nuevo_cu and pd.isna(r.fecha_asignacion):
                   vals["fecha_asignacion"] = datetime.now()
               if nuevo_est in ("Asignada", "En curso", "Completada") and not nuevo_cu:
                   st.error("Para ese estatus debes elegir un cuidador.")
               else:
-                  update_row("solicitudes", sid, **vals)
-                  st.success("Solicitud actualizada.")
-                  st.rerun()
+                  try:
+                      update_row("solicitudes", sid, **vals)
+                  except IntegrityError:
+                      st.error("No se pudo guardar. Revisa si ya hay otra solicitud pendiente para este cuidador.")
+                  else:
+                      st.success("Solicitud actualizada.")
+                      st.rerun()
 
 enlaces_rapidos([("matching", "views/matching.py", "Match Inteligente", "🤝"),
                  ("cuidadores", "views/cuidadores.py", "Cuidadores", "👥"),

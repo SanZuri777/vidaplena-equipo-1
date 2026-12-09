@@ -199,7 +199,8 @@ PAGINAS_POR_ROL = {
     "coordinacion": {"inicio", "registro", "programa", "salud", "solicitudes", "cuidadores", "matching", "mapa_cdmx",
                      "observatorio", "mapa_interactivo", "dashboard", "mis_derechos", "gestion_arco",
                      "auditoria", "estado_sistema", "aviso", "consentimiento_expreso"},
-    "familiar": {"inicio", "programa", "salud", "solicitudes", "mapa_cdmx", "mis_derechos", "aviso", "consentimiento_expreso"},
+    "familiar": {"inicio", "programa", "salud", "solicitudes", "matching", "mapa_cdmx", "mis_derechos",
+                 "aviso", "consentimiento_expreso"},
     "cuidador": {"inicio", "programa", "salud", "solicitudes", "mis_derechos", "aviso", "consentimiento_expreso"},
 }
 

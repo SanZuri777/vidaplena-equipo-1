@@ -147,12 +147,17 @@ Table("solicitudes", metadata,
       Column("id", Integer, primary_key=True),
       Column("adulto_id", Integer, ForeignKey("adultos.id"), nullable=False),
       Column("cuidador_id", Integer, ForeignKey("cuidadores.id")),
+      Column("cuidador_preferido_id", Integer, ForeignKey("cuidadores.id")),
       Column("fecha_solicitud", DateTime), Column("fecha_asignacion", DateTime),
       Column("tipo_servicio", String(40)), Column("prioridad", String(10)),
       Column("estatus", String(15)), Column("notas", String(250)),
       CheckConstraint("estatus IN ('Pendiente','Asignada','En curso','Completada','Cancelada')", name="ck_sol_estatus"),
       CheckConstraint("prioridad IN ('Baja','Media','Alta')", name="ck_sol_prioridad"),
       Index("ix_sol_adulto", "adulto_id"), Index("ix_sol_cuidador", "cuidador_id"), Index("ix_sol_estatus", "estatus"))
+solicitudes = metadata.tables["solicitudes"]
+preferencia_pendiente = solicitudes.c.estatus == "Pendiente"
+Index("ux_solicitud_preferencia_pendiente", solicitudes.c.adulto_id, solicitudes.c.cuidador_preferido_id,
+      unique=True, postgresql_where=preferencia_pendiente, sqlite_where=preferencia_pendiente)
 Table("signos_vitales", metadata,
       Column("id", Integer, primary_key=True),
       Column("adulto_id", Integer, ForeignKey("adultos.id"), nullable=False),
@@ -233,6 +238,17 @@ def _asegurar_columnas(eng):
             if getattr(columnas["especialidad"], "length", None) is not None:
                 with eng.begin() as conn:
                     conn.execute(text("ALTER TABLE cuidadores ALTER COLUMN especialidad TYPE TEXT"))
+        if insp.has_table("solicitudes"):
+            columnas = {col["name"] for col in insp.get_columns("solicitudes")}
+            indices = {indice["name"] for indice in insp.get_indexes("solicitudes")}
+            if "cuidador_preferido_id" not in columnas or "ux_solicitud_preferencia_pendiente" not in indices:
+                with eng.begin() as conn:
+                    if "cuidador_preferido_id" not in columnas:
+                        condicional = " IF NOT EXISTS" if eng.dialect.name == "postgresql" else ""
+                        conn.execute(text(f"ALTER TABLE solicitudes ADD COLUMN{condicional} "
+                                          "cuidador_preferido_id INTEGER REFERENCES cuidadores(id)"))
+                    conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_solicitud_preferencia_pendiente "
+                                      "ON solicitudes (adulto_id, cuidador_preferido_id) WHERE estatus = 'Pendiente'"))
     except Exception:
         traceback.print_exc()
 

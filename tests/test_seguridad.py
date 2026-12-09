@@ -1,5 +1,5 @@
 """Pruebas automáticas CID. Ejecutar: python tests/test_seguridad.py  (usa SQLite temporal, no toca PostgreSQL)."""
-import os, sys, tempfile, time
+import json, os, sys, tempfile, time
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -57,6 +57,11 @@ paginas = {"dashboard", "observatorio", "matching", "cuidadores", "auditoria", "
 for p in sorted(paginas):
     a2 = at; a2.switch_page(f"views/{p}.py"); a2.run()
     check(f"9 Coordinación abre {p} sin error", sin_error(a2))
+    if p == "dashboard":
+        grafica = json.loads(a2.get("plotly_chart")[1].proto.spec)
+        check("9a El título del gráfico circular queda fuera del área de la leyenda",
+              any(m.value == "#### Solicitudes por estatus" for m in a2.markdown)
+              and not grafica["layout"].get("title", {}).get("text") and grafica["layout"]["legend"]["y"] < 0)
 
 # familiar: mínimo privilegio
 at = login(nueva(), "familiar2", cred["familiar2"]); at = aceptar(at)
@@ -64,7 +69,7 @@ check("10 Familiar entra", sin_error(at))
 opts = at.sidebar.selectbox[0].options if at.sidebar.selectbox else []
 check("11 Familiar solo ve a su adulto mayor", len(opts) == 1)
 uf = at.session_state["usuario"]
-for p in ("dashboard", "auditoria", "cuidadores", "gestion_arco", "observatorio", "matching", "estado_sistema"):
+for p in ("dashboard", "auditoria", "cuidadores", "gestion_arco", "observatorio", "estado_sistema"):
     # defensa en profundidad: aunque alguien abra la vista directamente, la propia vista la bloquea
     v = AppTest.from_file(f"views/{p}.py", default_timeout=60)
     v.session_state["usuario"] = uf; v.session_state["ultima_actividad"] = time.time(); v.run()
@@ -76,10 +81,49 @@ at.switch_page("views/solicitudes.py"); at.run()
 check("13 Familiar abre solicitudes sin error", sin_error(at))
 at.switch_page("views/salud.py"); at.run()
 check("14 Familiar ve salud propia sin tabla de alertas globales", sin_error(at) and not any("Alertas del sistema" in m.value for m in at.markdown))
+at.switch_page("views/matching.py"); at.run()
+elegir = [b for b in at.button if b.label == "Solicitar a este cuidador"]
+check("14a Familiar compara cuidadores sin opción de asignar", sin_error(at) and bool(elegir)
+      and not any(b.label == "Asignar este cuidador" for b in at.button))
+elegir[0].click().run()
+next(b for b in at.button if b.label == "Enviar solicitud").click().run()
+with eng.connect() as c:
+    preferencia = c.execute(text(
+        "SELECT id, adulto_id, cuidador_preferido_id, cuidador_id, fecha_asignacion, estatus "
+        "FROM solicitudes WHERE cuidador_preferido_id IS NOT NULL"
+    )).mappings().one()
+check("14b La elección familiar crea solo una preferencia pendiente",
+      preferencia["adulto_id"] == uf["adulto_id"] and preferencia["cuidador_preferido_id"]
+      and preferencia["estatus"] == "Pendiente" and preferencia["cuidador_id"] is None
+      and preferencia["fecha_asignacion"] is None)
+otro_intento = login(nueva(), "familiar2", cred["familiar2"])
+otro_intento.switch_page("views/matching.py"); otro_intento.run()
+otro_intento.button(key=f"asig_{preferencia['cuidador_preferido_id']}").click().run()
+next(b for b in otro_intento.button if b.label == "Enviar solicitud").click().run()
+check("14c Reintentar el envío no duplica la solicitud",
+      any("Ya hay una solicitud pendiente" in w.value for w in otro_intento.warning))
+
+coord = login(nueva(), "coordinacion", cred["coordinacion"])
+coord.switch_page("views/solicitudes.py"); coord.run()
+next(w for w in coord.selectbox if w.label == "Solicitud").set_value(preferencia["id"]).run()
+check("14d Coordinación ve y puede confirmar el cuidador solicitado",
+      sin_error(coord) and any("Cuidador solicitado por la familia" in c.value for c in coord.caption)
+      and coord.selectbox(key=f"cuidador_sol_{preferencia['id']}").value == preferencia["cuidador_preferido_id"])
+coord.selectbox(key=f"estatus_sol_{preferencia['id']}").set_value("Asignada")
+next(b for b in coord.button if b.label == "Guardar cambios").click().run()
+with eng.connect() as c:
+    asignacion = c.execute(text("SELECT cuidador_id, fecha_asignacion, estatus FROM solicitudes WHERE id = :id"),
+                           {"id": preferencia["id"]}).one()
+check("14e Solo la confirmación de coordinación registra la asignación",
+      asignacion.cuidador_id == preferencia["cuidador_preferido_id"] and asignacion.fecha_asignacion
+      and asignacion.estatus == "Asignada")
 
 # cuidador: solo asignados
 at = login(nueva(), "cuidador1", cred["cuidador1"]); at = aceptar(at)
 check("15 Cuidador entra", sin_error(at))
+v = AppTest.from_file("views/matching.py", default_timeout=60)
+v.session_state["usuario"] = at.session_state["usuario"]; v.session_state["ultima_actividad"] = time.time(); v.run()
+check("15a Cuidador no accede a Match Inteligente", any("permiso" in e.value for e in v.error))
 with eng.connect() as c:
     esperados = c.execute(text("SELECT COUNT(DISTINCT adulto_id) FROM solicitudes WHERE cuidador_id=(SELECT cuidador_id FROM usuarios WHERE username='cuidador1') AND estatus IN ('Asignada','En curso')")).scalar()
 check("16 Cuidador solo ve adultos con caso activo asignado", len(at.sidebar.selectbox[0].options) == esperados)

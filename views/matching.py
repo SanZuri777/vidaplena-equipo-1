@@ -6,6 +6,7 @@ from html import escape
 import folium
 import plotly.graph_objects as go
 import streamlit as st
+from sqlalchemy.exc import IntegrityError
 from streamlit_folium import st_folium
 
 from core import (BLUE, COND_ESP, CRITERIOS_MATCH, ESPECIALIDADES, HORAS_MATCH, PALETA, PRIORIDADES, SERVICIOS_SOL, TEAL,
@@ -14,6 +15,9 @@ from core import (BLUE, COND_ESP, CRITERIOS_MATCH, ESPECIALIDADES, HORAS_MATCH, 
 
 page_header("Match Inteligente",
             "Recomendación según experiencia, costo, traslado y continuidad del cuidado", "🤝")
+es_familiar = _seg.rol() == "familiar"
+if es_familiar:
+    st.info("Compara las opciones y solicita al cuidador que prefieras. Coordinación revisará la solicitud antes de asignarlo.")
 with st.expander("ℹ️ ¿Cómo funciona el Match Inteligente?"):
     st.markdown("""
 Usa las barras de **Importancia de los criterios** para ordenar las recomendaciones según tus necesidades.
@@ -26,7 +30,7 @@ valor mayor que cero, se aplican los porcentajes base. Cada candidato recibe una
 - **Traslado:** distancia en línea recta a 20 km/h. La escala va de 5 a 0 en 60 minutos. El tiempo es aproximado.
 - **Continuidad:** 5 si hay una asignación activa para esta persona, 3 si ya hubo una completada y 0 si no hay antecedente.
 
-La especialidad requerida se sugiere según la condición principal. Para asignar una especialidad distinta, registra un motivo.
+La especialidad requerida se sugiere según la condición principal.
 """)
 a = adulto_activo()
 cu = with_alcaldia(load("cuidadores"))
@@ -59,7 +63,7 @@ if rk.empty:
     st.stop()
 top = rk.head(5)
 
-st.markdown("#### Mejores 5 candidatos")
+st.markdown(f"#### {'Comparar cuidadores' if es_familiar else 'Mejores candidatos'}")
 col_l, col_r = st.columns([1.3, 1], gap="large")
 with col_l:
     for i, r in enumerate(top.itertuples(), 1):
@@ -75,18 +79,23 @@ with col_l:
                 for clave, (etiqueta, _) in CRITERIOS_MATCH.items():
                     nota = getattr(r, f"s_{clave}")
                     st.progress(nota / 5, text=f"{etiqueta}: {nota}/5")
-            if st.button("Asignar este cuidador", key=f"asig_{r.id}", type="primary" if i == 1 else "secondary"):
-                st.session_state["pend_asig"] = int(r.id)
+            accion = "Solicitar a este cuidador" if es_familiar else "Asignar este cuidador"
+            if st.button(accion, key=f"asig_{r.id}", type="primary" if i == 1 else "secondary"):
+                st.session_state["match_seleccion"] = (int(a.id), int(r.id))
 
-    if "pend_asig" in st.session_state:
-        cid = st.session_state["pend_asig"]
-        _cr = cu[cu.id == cid].iloc[0]
+    adulto_id, cid = st.session_state.get("match_seleccion", (None, None))
+    if cid is not None and (adulto_id != int(a.id) or cid not in top.id.values):
+        st.session_state.pop("match_seleccion", None)
+        st.info("La selección cambió. Elige un cuidador de la lista actual.")
+    elif cid is not None:
+        _cr = top[top.id == cid].iloc[0]
         nom = _cr.nombre
         distinta = compat_especialidad(_cr.especialidad, esp)[1] == "warn"
         with st.form("confirmar"):
-            st.markdown(f"**Confirmar asignación:** {nom} → {a.nombre}")
+            verbo = "Confirmar solicitud" if es_familiar else "Confirmar asignación"
+            st.markdown(f"**{verbo}:** {nom} → {a.nombre}")
             motivo = ""
-            if distinta:
+            if distinta and not es_familiar:
                 st.warning(f"{nom} es de {_cr.especialidad}, pero se requiere {esp}. "
                            "Indica por qué se asigna de todos modos (queda en las notas y en la bitácora).")
                 motivo = st.text_input("Motivo de la asignación *", placeholder="Ej. no hay cuidador de la especialidad cerca")
@@ -95,21 +104,36 @@ with col_l:
             prio = f2.selectbox("Prioridad", PRIORIDADES, index=1)
             nota = st.text_input("Notas (opcional)")
             ok, cancel = st.columns(2)
-            if ok.form_submit_button("Confirmar", type="primary"):
-                if distinta and len(motivo.strip()) < 5:
+            if ok.form_submit_button("Enviar solicitud" if es_familiar else "Confirmar", type="primary"):
+                if distinta and not es_familiar and len(motivo.strip()) < 5:
                     st.error("Escribe el motivo de la asignación.")
                     st.stop()
-                if distinta:
+                if distinta and not es_familiar:
                     nota = f"Especialidad distinta ({_cr.especialidad} vs {esp}). Motivo: {motivo.strip()}. {nota}".strip()[:200]
                 ahora = datetime.now()
-                insert_row("solicitudes", adulto_id=int(a.id), cuidador_id=cid, fecha_solicitud=ahora,
-                           fecha_asignacion=ahora, tipo_servicio=tipo, prioridad=prio,
-                           estatus="Asignada", notas=nota)
-                del st.session_state["pend_asig"]
-                st.toast("Asignación registrada. Revisa la página Solicitudes.", icon="✅")
+                if es_familiar:
+                    try:
+                        insert_row("solicitudes", adulto_id=int(a.id), cuidador_preferido_id=cid,
+                                   fecha_solicitud=ahora, tipo_servicio=tipo, prioridad=prio,
+                                   estatus="Pendiente", notas=nota.strip()[:250])
+                    except IntegrityError:
+                        pendientes = load("solicitudes")
+                        if ((pendientes.adulto_id == a.id) & (pendientes.cuidador_preferido_id == cid)
+                                & pendientes.estatus.eq("Pendiente")).any():
+                            st.warning("Ya hay una solicitud pendiente para este cuidador. Puedes consultarla en Solicitudes.")
+                        else:
+                            st.error("No se pudo enviar la solicitud. Vuelve a seleccionar un cuidador.")
+                        st.stop()
+                    st.toast("Solicitud enviada. Coordinación revisará tu preferencia.", icon="✅")
+                else:
+                    insert_row("solicitudes", adulto_id=int(a.id), cuidador_id=cid, fecha_solicitud=ahora,
+                               fecha_asignacion=ahora, tipo_servicio=tipo, prioridad=prio,
+                               estatus="Asignada", notas=nota.strip()[:250])
+                    st.toast("Asignación registrada. Revisa la página Solicitudes.", icon="✅")
+                del st.session_state["match_seleccion"]
                 st.rerun()
             if cancel.form_submit_button("Cancelar"):
-                del st.session_state["pend_asig"]
+                del st.session_state["match_seleccion"]
                 st.rerun()
 
 with col_r:
@@ -121,9 +145,10 @@ with col_r:
                       xaxis=dict(range=[0, 5], dtick=1), yaxis=dict(autorange="reversed"))
     st.plotly_chart(style_fig(fig, 320), use_container_width=True)
 
-    m = mapa_base(a.lat, a.lon, 12)
-    folium.Marker([a.lat, a.lon], tooltip=a.nombre, icon=folium.Icon(color="darkblue", icon="home")).add_to(m)
-    for i, r in enumerate(top.itertuples(), 1):
-        folium.Marker([r.lat, r.lon], tooltip=f"{i}. {r.nombre}", icon=folium.Icon(color="green" if i == 1 else "blue")).add_to(m)
-        folium.PolyLine([[a.lat, a.lon], [r.lat, r.lon]], color=TEAL if i == 1 else BLUE, weight=2, opacity=.6).add_to(m)
-    st_folium(m, height=300, use_container_width=True, returned_objects=[])
+    if not es_familiar:
+        m = mapa_base(a.lat, a.lon, 12)
+        folium.Marker([a.lat, a.lon], tooltip=a.nombre, icon=folium.Icon(color="darkblue", icon="home")).add_to(m)
+        for i, r in enumerate(top.itertuples(), 1):
+            folium.Marker([r.lat, r.lon], tooltip=f"{i}. {r.nombre}", icon=folium.Icon(color="green" if i == 1 else "blue")).add_to(m)
+            folium.PolyLine([[a.lat, a.lon], [r.lat, r.lon]], color=TEAL if i == 1 else BLUE, weight=2, opacity=.6).add_to(m)
+        st_folium(m, height=300, use_container_width=True, returned_objects=[])
