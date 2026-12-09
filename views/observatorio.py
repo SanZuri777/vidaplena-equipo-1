@@ -35,22 +35,32 @@ kpi_row([("Adultos registrados", f"{len(ad):,}", f"Edad promedio {ad.edad.mean()
           "Promedio de la solicitud a la asignación", "green")])
 st.write("")
 
+
+def mostrar_grafica(contenedor, titulo, figura, altura=340):
+    contenedor.markdown(f"#### {titulo}")
+    style_fig(figura, altura).update_layout(margin=dict(t=12))
+    contenedor.plotly_chart(figura, use_container_width=True)
+
+
 c1, c2 = st.columns([1.3, 1])
 g = ad.groupby("alcaldia").size().reset_index(name="Adultos").sort_values("Adultos")
-c1.plotly_chart(style_fig(px.bar(g, x="Adultos", y="alcaldia", orientation="h",
-                                 title="Adultos mayores por alcaldía", color_discrete_sequence=[BLUE]).update_yaxes(title=""), 420),
-                use_container_width=True)
-c2.plotly_chart(style_fig(px.pie(ad, names="condicion", hole=.55, title="Condición de salud principal"), 420),
-                use_container_width=True)
+mostrar_grafica(c1, "Adultos mayores por alcaldía",
+                px.bar(g, x="Adultos", y="alcaldia", orientation="h",
+                       color_discrete_sequence=[BLUE]).update_yaxes(title=""), 420)
+c2.markdown("#### Condición de salud principal")
+condiciones = style_fig(px.pie(ad, names="condicion", hole=.55), 420)
+condiciones.update_layout(legend=dict(x=.5, xanchor="center", y=-.06, yanchor="top"),
+                          margin=dict(t=12, b=135))
+c2.plotly_chart(condiciones, use_container_width=True)
 
 c3, c4 = st.columns(2)
-c3.plotly_chart(style_fig(px.histogram(ad, x="edad", nbins=14, title="Distribución por edad",
-                                       color_discrete_sequence=[TEAL]).update_layout(bargap=.05)), use_container_width=True)
+mostrar_grafica(c3, "Distribución por edad",
+                px.histogram(ad, x="edad", nbins=14, color_discrete_sequence=[TEAL])
+                .update_layout(xaxis_title="Edad (años)", yaxis_title="Adultos", bargap=.05))
 dep = ad.groupby(["nivel_dependencia"]).size().reset_index(name="n")
-c4.plotly_chart(style_fig(px.bar(dep, x="nivel_dependencia", y="n", title="Nivel de dependencia",
-                                 category_orders={"nivel_dependencia": ["Baja", "Media", "Alta"]},
-                                 color_discrete_sequence=[BLUE]).update_layout(xaxis_title="", yaxis_title="Adultos")),
-                use_container_width=True)
+mostrar_grafica(c4, "Nivel de dependencia",
+                px.bar(dep, x="nivel_dependencia", y="n", category_orders={"nivel_dependencia": ["Baja", "Media", "Alta"]},
+                       color_discrete_sequence=[BLUE]).update_layout(xaxis_title="", yaxis_title="Adultos"))
 
 # Brecha demanda / oferta
 oferta = cu[cu.disponible].groupby("alcaldia").size().rename("disp")
@@ -61,20 +71,23 @@ brecha["Adultos por cuidador disponible"] = brecha.adultos / brecha.disp
 brecha = brecha.sort_values("Adultos por cuidador disponible", ascending=False)
 c5, c6 = st.columns(2)
 if not brecha.empty:
-    c5.plotly_chart(style_fig(px.bar(brecha, x="alcaldia", y="Adultos por cuidador disponible",
-                                     title="Brecha entre demanda y oferta de cuidado",
-                                     color_discrete_sequence=[BLUE]).update_layout(xaxis_title="")), use_container_width=True)
+    brecha_fig = px.bar(brecha, x="Adultos por cuidador disponible", y="alcaldia", orientation="h",
+                       color_discrete_sequence=[BLUE])
+    brecha_fig.update_layout(xaxis_title="Adultos por cuidador", yaxis_title="")
+    brecha_fig.update_yaxes(autorange="reversed")
+    mostrar_grafica(c5, "Brecha entre demanda y oferta de cuidado", brecha_fig, 420)
+else:
+    c5.markdown("#### Brecha entre demanda y oferta de cuidado")
 if sin_oferta:
     c5.caption(f"Sin cuidadores disponibles: {', '.join(sin_oferta)}.")
 tipo = so.groupby("tipo_servicio").size().reset_index(name="n").sort_values("n")
-c6.plotly_chart(style_fig(px.bar(tipo, x="n", y="tipo_servicio", orientation="h", title="Solicitudes por tipo de servicio",
-                                 color_discrete_sequence=[TEAL]).update_layout(xaxis_title="Solicitudes", yaxis_title="")),
-                use_container_width=True)
+mostrar_grafica(c6, "Solicitudes por tipo de servicio",
+                px.bar(tipo, x="n", y="tipo_servicio", orientation="h", color_discrete_sequence=[TEAL])
+                .update_layout(xaxis_title="Solicitudes", yaxis_title=""), 420)
 
 mes = so.set_index("fecha_solicitud").resample("MS").size().reset_index(name="Solicitudes")
-st.plotly_chart(style_fig(px.line(mes, x="fecha_solicitud", y="Solicitudes", markers=True,
-                                  title="Tendencia mensual de solicitudes").update_layout(xaxis_title="")),
-                use_container_width=True)
+mostrar_grafica(st, "Tendencia mensual de solicitudes",
+                px.line(mes, x="fecha_solicitud", y="Solicitudes", markers=True).update_layout(xaxis_title=""))
 
 st.markdown("#### Contexto demográfico: población de 60+ en la CDMX")
 ref = poblacion.con_cobertura(with_alcaldia(load("adultos")).groupby("alcaldia").size())
@@ -84,12 +97,12 @@ k1.metric("60+ estimados (alcaldías elegidas)", f"{int(ref_sel.pob60_est.sum())
 k2.metric("Registrados en VidaPlena", f"{int(ref_sel.registrados.sum()):,}")
 k3.metric("Muestra piloto por 10,000 personas 60+", f"{ref_sel.registrados.sum() / ref_sel.pob60_est.sum() * 10000:.1f}")
 d1, d2 = st.columns(2)
-d1.plotly_chart(style_fig(px.bar(ref_sel.sort_values("pob60_est"), x="pob60_est", y="alcaldia", orientation="h",
-                                 title="Población 60+ estimada por alcaldía", color_discrete_sequence=[BLUE])
-                          .update_layout(xaxis_title="Personas (aprox.)", yaxis_title="")), use_container_width=True)
-d2.plotly_chart(style_fig(px.bar(ref_sel.sort_values("pct65_2020"), x="pct65_2020", y="alcaldia", orientation="h",
-                                 title="Proporción de 65+ (Censo 2020, INEGI)", color_discrete_sequence=[TEAL])
-                          .update_layout(xaxis_title="% de la población", yaxis_title="")), use_container_width=True)
+mostrar_grafica(d1, "Población 60+ estimada por alcaldía",
+                px.bar(ref_sel.sort_values("pob60_est"), x="pob60_est", y="alcaldia", orientation="h",
+                       color_discrete_sequence=[BLUE]).update_layout(xaxis_title="Personas (aprox.)", yaxis_title=""), 420)
+mostrar_grafica(d2, "Proporción de 65+ (Censo 2020, INEGI)",
+                px.bar(ref_sel.sort_values("pct65_2020"), x="pct65_2020", y="alcaldia", orientation="h",
+                       color_discrete_sequence=[TEAL]).update_layout(xaxis_title="% de la población", yaxis_title=""), 420)
 t = ref_sel.sort_values("pob60_est", ascending=False)[
     ["alcaldia", "pob60_est", "rank_numero", "pob_total_2020", "pct65_2020", "rank_proporcion", "registrados", "por_10mil"]]
 t.columns = ["Alcaldía", "60+ estimados", "Lugar por número", "Población total 2020", "% 65+ (2020)",
