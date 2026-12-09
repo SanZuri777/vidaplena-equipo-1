@@ -1,13 +1,13 @@
 import seguridad as _seg
 _seg.requiere("programa")
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from html import escape
 
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from core import (BLUE, CRITERIOS_MATCH, HORAS_MATCH, PLANTILLA_AGENDA, TEAL, adulto_activo, badge,
+from core import (BLUE, CRITERIOS_MATCH, HORAS_MATCH, MESES_ES, PLANTILLA_AGENDA, TEAL, adulto_activo, badge,
                   compat_especialidad, condiciones_texto, explicar_match, insert_many, insert_row, load,
                   page_header, ranking_cuidadores, solicitudes_full, style_fig, tabla, update_row, with_alcaldia)
 
@@ -105,11 +105,18 @@ with col_b:
             st.page_link("views/matching.py", label="Buscar cuidador", icon="🤝")
 
 st.write("")
-sem = act[act.fecha >= pd.Timestamp(date.today()) - pd.Timedelta(days=6)]
-if len(sem):
-    g = sem.groupby(sem.fecha.dt.date).completada.mean().mul(100).round(0).reset_index()
+semana = pd.date_range(end=date.today(), periods=7)
+fechas = act.fecha.dt.normalize()
+sem = act[fechas.between(semana[0], semana[-1])]
+if not sem.empty:
+    g = sem.groupby(sem.fecha.dt.normalize()).completada.mean().mul(100).round(0).reset_index()
     g.columns = ["Fecha", "Cumplimiento (%)"]
     fig = px.bar(g, x="Fecha", y="Cumplimiento (%)", title="Cumplimiento de la agenda — últimos 7 días",
                  color_discrete_sequence=[TEAL])
+    fig.update_traces(width=16 * 60 * 60 * 1000)
     fig.update_yaxes(range=[0, 100])
-    st.plotly_chart(style_fig(fig, 280), use_container_width=True)
+    style_fig(fig, 280)
+    fig.update_xaxes(tickvals=list(semana),
+                     ticktext=[f"{dia.day:02d} {MESES_ES[dia.month - 1]}" for dia in semana],
+                     range=[semana[0] - timedelta(hours=12), semana[-1] + timedelta(hours=12)])
+    st.plotly_chart(fig, use_container_width=True)

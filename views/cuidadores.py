@@ -11,6 +11,12 @@ from core import (ESPECIALIDADES, adulto_activo, badge, enlaces_rapidos, especia
 ESP_SERVICIO = {"Geriatría": "Apoyo en actividades diarias", "Enfermería": "Enfermería a domicilio",
                 "Fisioterapia": "Fisioterapia", "Cuidado de demencia": "Cuidado de demencia",
                 "Acompañamiento": "Acompañamiento"}
+ETIQUETAS_ESPECIALIDAD = {
+    "": "Todos los servicios",
+    "Geriatría": "Consulta geriátrica, si el perfil ofrece atención médica especializada",
+    "Enfermería": "Cuidados de enfermería",
+    "Cuidado de demencia": "Cuidados para personas con demencia",
+}
 
 page_header("Cuidadores disponibles", "Catálogo de la red de cuidadores y solicitud directa", "🧑‍⚕️")
 a = adulto_activo()
@@ -21,16 +27,17 @@ alc = selector_alcaldia(sorted(cu.alcaldia.unique()), "_w_alc_cu")
 especialidades = sorted(set(ESPECIALIDADES).union(
     esp for valor in cu.especialidad for esp in especialidades_cuidador(valor)
 ))
-esp = f2.selectbox("Especialidad", especialidades, index=None, placeholder="Todas")
+esp = f2.selectbox("Especialidad", ["", *especialidades],
+                   format_func=lambda opcion: ETIQUETAS_ESPECIALIDAD.get(opcion, opcion))
 cal = f3.slider("Calificación mínima", 3.0, 5.0, 3.5, 0.1)
 solo = f4.toggle("Solo disponibles", value=True)
 q = st.text_input("Buscar cuidador", placeholder="Nombre…")
 
 d = cu[cu.calificacion >= cal]
 if alc != TODA: d = d[d.alcaldia == alc]
-if esp is not None: d = d[d.especialidad.map(lambda valor: esp in especialidades_cuidador(valor))]
+if esp: d = d[d.especialidad.map(lambda valor: esp in especialidades_cuidador(valor))]
 if solo: d = d[d.disponible]
-if q: d = d[d.nombre.str.contains(q, case=False)]
+if q: d = d[d.nombre.str.contains(q, case=False, regex=False, na=False)]
 d = d.sort_values("calificacion", ascending=False)
 
 kpi_row([("Cuidadores encontrados", len(d), "Con los filtros actuales", "blue"),

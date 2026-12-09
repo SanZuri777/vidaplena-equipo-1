@@ -20,7 +20,8 @@ q = f3.text_input("Buscar por nombre o alcaldía", placeholder="Ej. Coyoacán")
 
 sel = serv[serv.tipo.isin(tipos) & (serv.distancia_km <= radio)]
 if q:
-    m = sel.nombre.str.contains(q, case=False) | sel.alcaldia.str.contains(q, case=False)
+    m = (sel.nombre.str.contains(q, case=False, regex=False, na=False)
+         | sel.alcaldia.str.contains(q, case=False, regex=False, na=False))
     sel = sel[m]
 sel = sel.sort_values("distancia_km")
 

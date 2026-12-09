@@ -16,18 +16,19 @@ else:
 st.markdown(f"<h1 style='margin:.4rem 0 0 0'>VidaPlena CDMX</h1>", unsafe_allow_html=True)
 st.markdown("##### Para personas adultas mayores")
 st.markdown(f"<div class='vp-card' style='margin-top:.6rem'><h3 style='margin:0'>👋 {_seg.saludo()}</h3>"
-            f"<small>Rol: {_seg.rol()}</small></div>", unsafe_allow_html=True)
+            f"<small>Rol: {_seg.etiqueta_rol()}</small></div>", unsafe_allow_html=True)
 
 _perm = _seg.permitidos_adultos()
 ad, cu, so = load("adultos"), load("cuidadores"), load("solicitudes")
 if _seg.rol() != "coordinacion":      # mínimo privilegio: solo lo propio
     ad, so = ad[ad.id.isin(_perm)], so[so.adulto_id.isin(_perm)]
     cu = cu[cu.id.isin(so.cuidador_id.dropna())]
-activas = so[so.estatus.isin(ESTATUS_ACTIVOS)]
+n_activas = int(so.estatus.isin(ESTATUS_ACTIVOS).sum())
+n_disponibles = int(cu.disponible.sum())
 kpi_row([
     ("Personas registradas" if _seg.rol() == "coordinacion" else "Personas a mi cargo", f"{len(ad):,}", "Personas bajo seguimiento", "blue"),
-    ("Personas cuidadoras", f"{len(cu):,}", f"{int(cu.disponible.sum())} disponibles hoy", "teal"),
-    ("Solicitudes", f"{len(so):,}", f"{len(activas)} activas", "amber"),
+    ("Personas cuidadoras", f"{len(cu):,}", f"{n_disponibles} {'disponible' if n_disponibles == 1 else 'disponibles'} hoy", "teal"),
+    ("Solicitudes", f"{len(so):,}", f"{n_activas} {'activa' if n_activas == 1 else 'activas'}", "amber"),
     ("Respuesta media", (f"{horas_respuesta(so).mean():.1f} h" if len(so) and horas_respuesta(so).notna().any() else "—"), "Solicitud → asignación", "green"),
 ])
 
@@ -35,18 +36,18 @@ if _seg.rol() == "coordinacion":
     def _lista(xs):
         xs = list(xs)
         return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " y " + xs[-1]
-    st.markdown(f"<div class='vp-card'>🏙️ <b>CDMX</b> | <b>{poblacion.TOTAL_60 / 1e6:.1f} millones</b> de personas de 60 años y más (estimación).<br><br>"
-                f"<b>Más personas:</b> {_lista(poblacion.TOP_NUMERO)}.<br>"
-                f"<b>Mayor proporción:</b> {_lista(poblacion.TOP_PROPORCION)}.<br><br>"
-                "<small>Estimaciones con base en el Censo 2020 (INEGI) y datos del Gobierno de la CDMX.</small></div>",
-                unsafe_allow_html=True)
-    st.page_link("views/observatorio.py", label="Consulta el desglose en el Observatorio", icon="🔎")
+    with st.container(border=True):
+        st.markdown(f"🏙️ **CDMX** | **{poblacion.TOTAL_60 / 1e6:.1f} millones** de personas de 60 años y más (estimación).\n\n"
+                    f"**Más personas:** {_lista(poblacion.TOP_NUMERO)}.  \n"
+                    f"**Mayor proporción:** {_lista(poblacion.TOP_PROPORCION)}.")
+        st.caption("Estimaciones con base en el Censo 2020 (INEGI) y datos del Gobierno de la CDMX.")
+        st.page_link("views/observatorio.py", label="Observatorio", help="Consulta el desglose por alcaldía")
 
 st.write("")
 st.markdown("#### Cómo funciona el sistema")
 pasos = [("1", "Registro", "Perfil, condición y ubicación"), ("2", "Match", "Cuidador ideal por puntaje"),
          ("3", "Asignación", "Solicitud gestionada"), ("4", "Seguimiento", "Agenda y salud diaria"),
-         ("5", "Análisis", "Observatorio y dashboard")]
+         ("5", "Análisis", "Observatorio y panel ejecutivo")]
 for col, (n, t, d) in zip(st.columns(5), pasos):
     col.markdown(f"<div class='vp-step'><b>{n}</b><span><strong>{t}</strong></span><span>{d}</span></div>",
                  unsafe_allow_html=True)
@@ -64,7 +65,7 @@ with c2:
         f1, f2 = st.columns(2)
         with f1:
             if "dashboard" in _seg.PAGINAS_POR_ROL[_seg.rol()]:
-                st.page_link("views/dashboard.py", label="Dashboard Ejecutivo", icon="📊")
+                st.page_link("views/dashboard.py", label="Panel ejecutivo", icon="📊")
             if "observatorio" in _seg.PAGINAS_POR_ROL[_seg.rol()]:
                 st.page_link("views/observatorio.py", label="Observatorio de Datos", icon="🔎")
             if "matching" in _seg.PAGINAS_POR_ROL[_seg.rol()]:
@@ -77,7 +78,7 @@ with c2:
             if "mapa_interactivo" in _seg.PAGINAS_POR_ROL[_seg.rol()]:
                 st.page_link("views/mapa_interactivo.py", label="Mapa Interactivo", icon="🗺️")
             if "salud" in _seg.PAGINAS_POR_ROL[_seg.rol()]:
-                st.page_link("views/salud.py", label="Monitoreo de Salud", icon="❤️")
+                st.page_link("views/salud.py", label="Monitoreo de salud", icon="❤️")
 
 st.write("")
 valores = [("❤️", "Mejores condiciones de vida"), ("👥", "Comunidades más solidarias"),

@@ -114,7 +114,7 @@ grupos = {
     "Red de apoyo": [P("cuidadores", "Cuidadores", "groups"), P("matching", "Match Inteligente", "hub"),
                      P("mapa_cdmx", "Mapa CDMX", "location_on")],
     "Análisis": [P("observatorio", "Observatorio", "insights"), P("mapa_interactivo", "Mapa Interactivo", "map"),
-                 P("dashboard", "Dashboard Ejecutivo", "dashboard")],
+                 P("dashboard", "Panel ejecutivo", "dashboard")],
     "Privacidad y seguridad": [P("aviso", "Aviso de privacidad", "policy"),
                                P("consentimiento_expreso", "Consentimiento expreso", "task_alt"),
                                P("mis_derechos", "Mis derechos", "verified_user"),
@@ -130,7 +130,7 @@ pg = st.navigation(paginas)
 permitidos = seg.permitidos_adultos()
 with st.sidebar:
     st.divider()
-    st.markdown(f"**{u['nombre']}**  \n<small>Rol: {u['rol']}</small>", unsafe_allow_html=True)
+    st.markdown(f"**{u['nombre']}**  \n<small>Rol: {seg.etiqueta_rol()}</small>", unsafe_allow_html=True)
     if permitidos:
         nombres = {int(i): n for i, n in zip(adultos.id, adultos.nombre) if int(i) in permitidos}
         st.markdown("**Adulto mayor activo**")
@@ -143,7 +143,7 @@ with st.sidebar:
     if st.button("Cerrar sesión", use_container_width=True):
         seg.cerrar_sesion()
         st.rerun()
-    st.caption(f"Sesión se cierra tras {seg.TIMEOUT_MIN} min sin actividad.")
+    st.caption(f"La sesión se cierra tras {seg.TIMEOUT_MIN} minutos sin actividad.")
 
 if st.session_state.get("_aviso_auditoria"):
     st.sidebar.warning(st.session_state.pop("_aviso_auditoria"))

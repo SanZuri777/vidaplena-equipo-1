@@ -60,4 +60,4 @@ st.caption("Cuidadores en verde = disponibles; en gris = ocupados. El mapa de ca
 enlaces_rapidos([("observatorio", "views/observatorio.py", "Observatorio", "🔎"),
                  ("cuidadores", "views/cuidadores.py", "Cuidadores", "👥"),
                  ("solicitudes", "views/solicitudes.py", "Solicitudes", "📝"),
-                 ("dashboard", "views/dashboard.py", "Dashboard Ejecutivo", "📊")])
+                 ("dashboard", "views/dashboard.py", "Panel ejecutivo", "📊")])

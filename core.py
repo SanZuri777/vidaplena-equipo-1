@@ -368,7 +368,7 @@ def horas_respuesta(sol: pd.DataFrame) -> pd.Series:
 
 def ultima_lectura() -> pd.DataFrame:
     v = load("signos_vitales").sort_values("fecha")
-    return v.groupby("adulto_id").tail(1)
+    return v[v.sistolica.gt(v.diastolica)].groupby("adulto_id").tail(1)
 
 
 def clasif_presion(s, d):

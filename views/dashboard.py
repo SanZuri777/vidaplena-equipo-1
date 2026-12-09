@@ -4,6 +4,7 @@ import io
 import zipfile
 from datetime import datetime, timedelta
 
+import pandas as pd
 import plotly.express as px
 import streamlit as st
 
@@ -11,26 +12,31 @@ import poblacion
 from core import (BLUE, ESTATUS_ACTIVOS, TEAL, enlaces_rapidos, horas_respuesta, kpi_row, load, metadata,
                   page_header, solicitudes_full, style_fig, tabla, ultima_lectura, with_alcaldia)
 
-page_header("Dashboard Ejecutivo", "Indicadores clave del programa para la toma de decisiones", "📊")
+page_header("Panel ejecutivo", "Indicadores clave del programa para la toma de decisiones", "📊")
 s = solicitudes_full()
 ad, cu, act = load("adultos"), load("cuidadores"), load("actividades")
 ahora = datetime.now()
 
-ult30 = s[s.fecha_solicitud >= ahora - timedelta(days=30)]
+ult30 = s[s.fecha_solicitud.between(ahora - timedelta(days=30), ahora)]
 prev30 = s[(s.fecha_solicitud < ahora - timedelta(days=30)) & (s.fecha_solicitud >= ahora - timedelta(days=60))]
 delta = len(ult30) - len(prev30)
-atendidos = s[s.estatus.isin(["Asignada", "En curso", "Completada"])].adulto_id.nunique()
+atendidos = s[s.estatus.isin(["En curso", "Completada"])].adulto_id.nunique()
+cobertura = f"{atendidos / len(ad):.0%}" if len(ad) else "—"
 ul = ultima_lectura()
 alertas = int(((ul.sistolica >= 140) | (ul.diastolica >= 90) | (ul.glucosa > 140) | (ul.glucosa < 70)).sum())
-cumpl = act[act.fecha.dt.date >= (ahora - timedelta(days=7)).date()].completada.mean()
+fechas = act.fecha.dt.date
+cumpl = act[fechas.between((ahora - timedelta(days=6)).date(), ahora.date())].completada.mean()
 resp = horas_respuesta(s)
+calificacion = cu.calificacion.mean()
 
-kpi_row([("Cobertura", f"{atendidos / len(ad):.0%}", f"{atendidos} de {len(ad)} adultos con servicio", "blue"),
+kpi_row([("Cobertura", cobertura, f"{atendidos} de {len(ad)} con atención iniciada o completada", "blue"),
          ("Solicitudes 30 días", len(ult30), f"{'▲' if delta >= 0 else '▼'} {abs(delta)} vs. 30 días previos", "amber"),
-         ("Tiempo de respuesta", f"{resp.mean():.1f} h", f"Mediana {resp.median():.1f} h", "teal"),
-         ("Cumplimiento de agenda", f"{cumpl:.0%}", "Últimos 7 días", "green"),
-         ("Alertas de salud", alertas, "Última lectura fuera de rango", "red"),
-         ("Calificación de cuidadores", f"{cu.calificacion.mean():.1f}/5", f"{int(cu.disponible.sum())} disponibles", "blue")])
+         ("Tiempo de respuesta", f"{resp.mean():.1f} h" if resp.notna().any() else "—",
+          f"Mediana {resp.median():.1f} h" if resp.notna().any() else "Sin asignaciones con fecha", "teal"),
+         ("Cumplimiento de agenda", f"{cumpl:.0%}" if pd.notna(cumpl) else "—", "Últimos 7 días", "green"),
+         ("Alertas de salud", alertas, "Última lectura válida fuera de rango", "red"),
+         ("Calificación de cuidadores", f"{calificacion:.1f}/5" if pd.notna(calificacion) else "—",
+          f"{int(cu.disponible.sum())} disponibles", "blue")])
 st.write("")
 
 c1, c2 = st.columns([1.6, 1])
@@ -60,10 +66,10 @@ st.caption(f"VidaPlena opera como piloto con una muestra de {len(ad):,} adultos 
 pend = int((s.estatus == "Pendiente").sum())
 alta = int(((s.prioridad == "Alta") & s.estatus.isin(ESTATUS_ACTIVOS)).sum())
 st.markdown("#### Resumen ejecutivo")
-st.info(f"• Se atiende al **{atendidos / len(ad):.0%}** de los adultos mayores registrados.\n\n"
+st.info(f"• **{atendidos} de {len(ad)}** adultos mayores registrados tienen atención en curso o completada.\n\n"
         f"• Hay **{pend}** solicitudes pendientes y **{alta}** activas con prioridad alta.\n\n"
         f"• **{alertas}** adultos mayores tienen su última lectura de salud fuera de rango y requieren seguimiento.\n\n"
-        f"• La demanda de los últimos 30 días {'subió' if delta >= 0 else 'bajó'} {abs(delta)} solicitudes frente al periodo previo.")
+        f"• En los últimos 30 días hubo **{len(ult30)}** solicitudes, frente a **{len(prev30)}** en el periodo previo.")
 
 enlaces_rapidos([("observatorio", "views/observatorio.py", "Observatorio", "🔎"),
                  ("mapa_interactivo", "views/mapa_interactivo.py", "Mapa Interactivo", "🗺️"),

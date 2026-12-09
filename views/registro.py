@@ -118,7 +118,7 @@ with t2:
                 insert_row("cuidadores", nombre=nombre_c.strip(), alcaldia_id=aid, especialidad="; ".join(especialidades),
                            experiencia_anios=int(exp), calificacion=4.0, tarifa_hora=float(tar), disponible=True,
                            telefono=_seg.cifrar(tel_c.strip()[:30]), lat=la, lon=lo)
-                st.success("Cuidador registrado y disponible para el matching.")
+                st.success("Cuidador registrado y disponible en Match Inteligente.")
                 st.rerun()
 
 with t3:
@@ -168,7 +168,7 @@ if _seg.rol() == "coordinacion":
                 nm, data = st.session_state["_pdf_cons"]
                 st.download_button("⬇️ Descargar PDF", data, file_name=nm, mime="application/pdf")
 
-st.markdown("#### Adultos mayores registrados")
+st.markdown("#### Últimos adultos mayores registrados")
 rec = with_alcaldia(adultos).sort_values("id", ascending=False).head(8)[["id", "nombre", "edad", "alcaldia", "condicion", "nivel_dependencia"]]
 rec.columns = ["ID", "Nombre", "Edad", "Alcaldía", "Condición", "Dependencia"]
 tabla(rec)

@@ -109,12 +109,17 @@ def saludo() -> str:
     if not u:
         return ""
     primero = u["nombre"].split()[0]
-    return f"{SALUDOS.get(primero.lower(), 'Bienvenido/a')} {primero}"
+    saludo_personal = SALUDOS.get(primero.lower())
+    return f"{saludo_personal} {primero}" if saludo_personal else f"Hola, {u['nombre']}"
 
 
 def rol() -> str | None:
     u = usuario()
     return u["rol"] if u else None
+
+
+def etiqueta_rol() -> str:
+    return {"coordinacion": "COORDINACIÓN", "familiar": "FAMILIAR", "cuidador": "CUIDADOR"}.get(rol(), "")
 
 
 def sesion_vigente() -> bool:
