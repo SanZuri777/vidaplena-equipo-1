@@ -238,19 +238,33 @@ def _asegurar_columnas(eng):
             if getattr(columnas["especialidad"], "length", None) is not None:
                 with eng.begin() as conn:
                     conn.execute(text("ALTER TABLE cuidadores ALTER COLUMN especialidad TYPE TEXT"))
-        if insp.has_table("solicitudes"):
-            columnas = {col["name"] for col in insp.get_columns("solicitudes")}
-            indices = {indice["name"] for indice in insp.get_indexes("solicitudes")}
-            if "cuidador_preferido_id" not in columnas or "ux_solicitud_preferencia_pendiente" not in indices:
-                with eng.begin() as conn:
-                    if "cuidador_preferido_id" not in columnas:
-                        condicional = " IF NOT EXISTS" if eng.dialect.name == "postgresql" else ""
-                        conn.execute(text(f"ALTER TABLE solicitudes ADD COLUMN{condicional} "
-                                          "cuidador_preferido_id INTEGER REFERENCES cuidadores(id)"))
-                    conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_solicitud_preferencia_pendiente "
-                                      "ON solicitudes (adulto_id, cuidador_preferido_id) WHERE estatus = 'Pendiente'"))
     except Exception:
         traceback.print_exc()
+
+
+def _asegurar_preferencias(eng):
+    from sqlalchemy import inspect, text
+
+    insp = inspect(eng)
+    if not insp.has_table("solicitudes"):
+        return
+    columnas = {col["name"] for col in insp.get_columns("solicitudes")}
+    indices = {indice["name"] for indice in insp.get_indexes("solicitudes")}
+    if "cuidador_preferido_id" in columnas and "ux_solicitud_preferencia_pendiente" in indices:
+        return
+    with eng.begin() as conn:
+        if "cuidador_preferido_id" not in columnas:
+            condicional = " IF NOT EXISTS" if eng.dialect.name == "postgresql" else ""
+            conn.execute(text(f"ALTER TABLE solicitudes ADD COLUMN{condicional} "
+                              "cuidador_preferido_id INTEGER REFERENCES cuidadores(id)"))
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_solicitud_preferencia_pendiente "
+                          "ON solicitudes (adulto_id, cuidador_preferido_id) WHERE estatus = 'Pendiente'"))
+
+
+@st.cache_resource(show_spinner=False)
+def asegurar_esquema_solicitudes():
+    # Ejecutar aun cuando Streamlit conserve el motor de la versión anterior.
+    _asegurar_preferencias(get_engine())
 
 
 def asegurar_esquema():

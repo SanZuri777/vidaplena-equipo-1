@@ -31,6 +31,7 @@ def preparar_base():
 # ---- Base de datos disponible y esquema al día ----
 try:
     preparar_base()
+    core.asegurar_esquema_solicitudes()
 except core.ConfigError as e:
     st.error(str(e))
     st.stop()
