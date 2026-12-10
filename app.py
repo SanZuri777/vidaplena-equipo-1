@@ -32,6 +32,7 @@ def preparar_base():
 try:
     preparar_base()
     core.asegurar_esquema_solicitudes()
+    core.asegurar_esquema_altas_familiares()
 except core.ConfigError as e:
     st.error(str(e))
     st.stop()

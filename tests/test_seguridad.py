@@ -122,6 +122,33 @@ check("14e Solo la confirmación de coordinación registra la asignación",
       asignacion.cuidador_id == preferencia["cuidador_preferido_id"] and asignacion.fecha_asignacion
       and asignacion.estatus == "Asignada")
 
+with eng.connect() as c:
+    persona = c.execute(text("SELECT id, nombre, alcaldia_id FROM adultos WHERE id = 3")).one()
+familia = login(nueva(), "familiar2", cred["familiar2"])
+familia.switch_page("views/solicitudes.py"); familia.run()
+next(w for w in familia.text_input if w.label == "Nombre completo de la persona adulta mayor").set_value(persona.nombre)
+next(w for w in familia.selectbox if w.label == "Alcaldía de la persona").set_value(persona.alcaldia_id)
+next(b for b in familia.button if b.label == "Registrar y enviar a coordinación").click().run()
+with eng.connect() as c:
+    alta = c.execute(text("SELECT id, estatus, adulto_id FROM altas_familiares")).one()
+check("14f La familia envía el alta sin acceso anticipado a la ficha",
+      alta.estatus == "Pendiente" and alta.adulto_id is None
+      and persona.nombre not in familia.sidebar.selectbox[0].options)
+
+revision = login(nueva(), "coordinacion", cred["coordinacion"])
+revision.switch_page("views/solicitudes.py"); revision.run()
+check("14g Coordinación recibe el alta familiar",
+      any(w.label == "Alta pendiente" for w in revision.selectbox))
+next(w for w in revision.selectbox if w.label == "Ficha de la persona").set_value(persona.id)
+next(w for w in revision.checkbox if w.label.startswith("Verifiqué")).check()
+next(b for b in revision.button if b.label == "Aprobar y vincular").click().run()
+with eng.connect() as c:
+    alta = c.execute(text("SELECT estatus, adulto_id FROM altas_familiares WHERE id=:id"), {"id": alta.id}).one()
+check("14h La aprobación vincula la ficha elegida", alta.estatus == "Aprobada" and alta.adulto_id == persona.id)
+familia = login(nueva(), "familiar2", cred["familiar2"])
+check("14i La familia conserva el primer vínculo y puede seleccionar la nueva persona",
+      len(familia.sidebar.selectbox[0].options) == 2 and persona.nombre in familia.sidebar.selectbox[0].options)
+
 # cuidador: solo asignados
 at = login(nueva(), "cuidador1", cred["cuidador1"]); at = aceptar(at)
 check("15 Cuidador entra", sin_error(at))

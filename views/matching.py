@@ -63,8 +63,65 @@ if rk.empty:
     st.stop()
 top = rk.head(5)
 
+if folio := st.session_state.pop("match_folio_enviado", None):
+    st.success(f"Solicitud #{folio} enviada a coordinación. Puedes verla en Solicitudes → Bandeja.")
+
 st.markdown(f"#### {'Comparar cuidadores' if es_familiar else 'Mejores candidatos'}")
 col_l, col_r = st.columns([1.3, 1], gap="large")
+def confirmar_cuidador(_cr):
+    cid = int(_cr.id)
+    nom = _cr.nombre
+    distinta = compat_especialidad(_cr.especialidad, esp)[1] == "warn"
+    with st.form("confirmar"):
+        verbo = "Confirmar solicitud" if es_familiar else "Confirmar asignación"
+        st.markdown(f"**{verbo}:** {nom} → {a.nombre}")
+        motivo = ""
+        if distinta and not es_familiar:
+            st.warning(f"{nom} es de {_cr.especialidad}, pero se requiere {esp}. "
+                       "Indica por qué se asigna de todos modos (queda en las notas y en la bitácora).")
+            motivo = st.text_input("Motivo de la asignación *", placeholder="Ej. no hay cuidador de la especialidad cerca")
+        f1, f2 = st.columns(2)
+        tipo = f1.selectbox("Tipo de servicio", SERVICIOS_SOL)
+        prio = f2.selectbox("Prioridad", PRIORIDADES, index=1)
+        nota = st.text_input("Notas (opcional)")
+        ok, cancel = st.columns(2)
+        if ok.form_submit_button("Enviar solicitud" if es_familiar else "Confirmar", type="primary"):
+            if distinta and not es_familiar and len(motivo.strip()) < 5:
+                st.error("Escribe el motivo de la asignación.")
+                st.stop()
+            if distinta and not es_familiar:
+                nota = f"Especialidad distinta ({_cr.especialidad} vs {esp}). Motivo: {motivo.strip()}. {nota}".strip()[:200]
+            ahora = datetime.now()
+            if es_familiar:
+                try:
+                    folio = insert_row("solicitudes", adulto_id=int(a.id), cuidador_preferido_id=cid,
+                               fecha_solicitud=ahora, tipo_servicio=tipo, prioridad=prio,
+                               estatus="Pendiente", notas=nota.strip()[:250])
+                except IntegrityError:
+                    pendientes = load("solicitudes")
+                    if ((pendientes.adulto_id == a.id) & (pendientes.cuidador_preferido_id == cid)
+                            & pendientes.estatus.eq("Pendiente")).any():
+                        st.warning("Ya hay una solicitud pendiente para este cuidador. Puedes consultarla en Solicitudes.")
+                    else:
+                        st.error("No se pudo enviar la solicitud. Vuelve a seleccionar un cuidador.")
+                    st.stop()
+                st.session_state["match_folio_enviado"] = folio
+            else:
+                insert_row("solicitudes", adulto_id=int(a.id), cuidador_id=cid, fecha_solicitud=ahora,
+                           fecha_asignacion=ahora, tipo_servicio=tipo, prioridad=prio,
+                           estatus="Asignada", notas=nota.strip()[:250])
+                st.toast("Asignación registrada. Revisa la página Solicitudes.", icon="✅")
+            del st.session_state["match_seleccion"]
+            st.rerun()
+        if cancel.form_submit_button("Cancelar"):
+            del st.session_state["match_seleccion"]
+            st.rerun()
+
+adulto_id, cid = st.session_state.get("match_seleccion", (None, None))
+if cid is not None and (adulto_id != int(a.id) or cid not in top.id.values):
+    st.session_state.pop("match_seleccion", None)
+    st.info("La selección cambió. Elige un cuidador de la lista actual.")
+
 with col_l:
     for i, r in enumerate(top.itertuples(), 1):
         with st.container(border=True):
@@ -82,59 +139,9 @@ with col_l:
             accion = "Solicitar a este cuidador" if es_familiar else "Asignar este cuidador"
             if st.button(accion, key=f"asig_{r.id}", type="primary" if i == 1 else "secondary"):
                 st.session_state["match_seleccion"] = (int(a.id), int(r.id))
+            if st.session_state.get("match_seleccion") == (int(a.id), int(r.id)):
+                confirmar_cuidador(r)
 
-    adulto_id, cid = st.session_state.get("match_seleccion", (None, None))
-    if cid is not None and (adulto_id != int(a.id) or cid not in top.id.values):
-        st.session_state.pop("match_seleccion", None)
-        st.info("La selección cambió. Elige un cuidador de la lista actual.")
-    elif cid is not None:
-        _cr = top[top.id == cid].iloc[0]
-        nom = _cr.nombre
-        distinta = compat_especialidad(_cr.especialidad, esp)[1] == "warn"
-        with st.form("confirmar"):
-            verbo = "Confirmar solicitud" if es_familiar else "Confirmar asignación"
-            st.markdown(f"**{verbo}:** {nom} → {a.nombre}")
-            motivo = ""
-            if distinta and not es_familiar:
-                st.warning(f"{nom} es de {_cr.especialidad}, pero se requiere {esp}. "
-                           "Indica por qué se asigna de todos modos (queda en las notas y en la bitácora).")
-                motivo = st.text_input("Motivo de la asignación *", placeholder="Ej. no hay cuidador de la especialidad cerca")
-            f1, f2 = st.columns(2)
-            tipo = f1.selectbox("Tipo de servicio", SERVICIOS_SOL)
-            prio = f2.selectbox("Prioridad", PRIORIDADES, index=1)
-            nota = st.text_input("Notas (opcional)")
-            ok, cancel = st.columns(2)
-            if ok.form_submit_button("Enviar solicitud" if es_familiar else "Confirmar", type="primary"):
-                if distinta and not es_familiar and len(motivo.strip()) < 5:
-                    st.error("Escribe el motivo de la asignación.")
-                    st.stop()
-                if distinta and not es_familiar:
-                    nota = f"Especialidad distinta ({_cr.especialidad} vs {esp}). Motivo: {motivo.strip()}. {nota}".strip()[:200]
-                ahora = datetime.now()
-                if es_familiar:
-                    try:
-                        insert_row("solicitudes", adulto_id=int(a.id), cuidador_preferido_id=cid,
-                                   fecha_solicitud=ahora, tipo_servicio=tipo, prioridad=prio,
-                                   estatus="Pendiente", notas=nota.strip()[:250])
-                    except IntegrityError:
-                        pendientes = load("solicitudes")
-                        if ((pendientes.adulto_id == a.id) & (pendientes.cuidador_preferido_id == cid)
-                                & pendientes.estatus.eq("Pendiente")).any():
-                            st.warning("Ya hay una solicitud pendiente para este cuidador. Puedes consultarla en Solicitudes.")
-                        else:
-                            st.error("No se pudo enviar la solicitud. Vuelve a seleccionar un cuidador.")
-                        st.stop()
-                    st.toast("Solicitud enviada. Coordinación revisará tu preferencia.", icon="✅")
-                else:
-                    insert_row("solicitudes", adulto_id=int(a.id), cuidador_id=cid, fecha_solicitud=ahora,
-                               fecha_asignacion=ahora, tipo_servicio=tipo, prioridad=prio,
-                               estatus="Asignada", notas=nota.strip()[:250])
-                    st.toast("Asignación registrada. Revisa la página Solicitudes.", icon="✅")
-                del st.session_state["match_seleccion"]
-                st.rerun()
-            if cancel.form_submit_button("Cancelar"):
-                del st.session_state["match_seleccion"]
-                st.rerun()
 
 with col_r:
     nombres = [n.split()[0] + " " + n.split()[-1] for n in top.nombre]

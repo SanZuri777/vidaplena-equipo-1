@@ -40,11 +40,11 @@ with t1:
                "de la persona o su representante. El teléfono se guarda cifrado.")
     with st.form("alta_adulto", clear_on_submit=True):
         c1, c2 = st.columns(2)
-        nombre = c1.text_input("Nombre completo *")
+        nombre = c1.text_input("Nombre completo *", key="nombre_registro_adulto")
         edad = c2.number_input("Edad *", 60, 110, 70)
         generos = {"F": "Mujer", "M": "Hombre", "N": "Prefiero no decirlo"}
         sexo = c1.selectbox("Género", list(generos), format_func=generos.get)
-        alc = c2.selectbox("Alcaldía *", al.nombre.sort_values().tolist())
+        alc = c2.selectbox("Alcaldía *", al.nombre.sort_values().tolist(), key="alcaldia_registro_adulto")
         tel = c1.text_input("Teléfono (10 dígitos)")
         conds = c2.multiselect("Condiciones de salud (puedes elegir varias)", CONDICIONES,
                                placeholder="Selecciona una o más",

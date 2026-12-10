@@ -221,10 +221,55 @@ def permitidos_adultos() -> list[int]:
     if u["rol"] == "coordinacion":
         return [int(i) for i in load("adultos").id]
     if u["rol"] == "familiar":
-        return [u["adulto_id"]] if u.get("adulto_id") else []
+        vinculos = set()
+        if u.get("adulto_id"):
+            vinculos.add(u["adulto_id"])
+        t = metadata.tables["altas_familiares"]
+        with get_engine().connect() as conn:
+            vinculos.update(conn.scalars(select(t.c.adulto_id).where(
+                t.c.usuario_id == u["id"], t.c.estatus == "Aprobada")))
+        return sorted(vinculos)
     s = load("solicitudes")
     s = s[(s.cuidador_id == u["cuidador_id"]) & s.estatus.isin(["Asignada", "En curso"])]
     return sorted({int(i) for i in s.adulto_id})
+
+
+def solicitar_alta_familiar(nombre: str, alcaldia_id: int) -> int:
+    u = usuario()
+    if not u or u["rol"] != "familiar":
+        raise PermissionError("Solo una cuenta familiar puede solicitar el alta.")
+    nombre = " ".join(nombre.split())
+    if not 5 <= len(nombre) <= 120 or len(nombre.split()) < 2:
+        raise ValueError("Escribe el nombre completo de la persona.")
+    return core.insert_row("altas_familiares", usuario_id=u["id"], nombre=nombre,
+                           nombre_normalizado=nombre.casefold(), alcaldia_id=alcaldia_id,
+                           estatus="Pendiente", fecha=datetime.now())
+
+
+def revisar_alta_familiar(folio: int, adulto_id: int | None) -> bool:
+    if rol() != "coordinacion":
+        raise PermissionError("Solo coordinación puede revisar el alta.")
+    t, adultos, usuarios = (metadata.tables[n] for n in ("altas_familiares", "adultos", "usuarios"))
+    estado = "Rechazada" if adulto_id is None else "Aprobada"
+    with get_engine().begin() as conn:
+        alta = conn.execute(select(t).where(t.c.id == folio, t.c.estatus == "Pendiente")).mappings().first()
+        if alta is None:
+            return False
+        if adulto_id is not None:
+            persona = conn.execute(select(adultos).where(adultos.c.id == adulto_id)).mappings().first()
+            principal = conn.scalar(select(usuarios.c.adulto_id).where(usuarios.c.id == alta["usuario_id"]))
+            if (not persona or persona["alcaldia_id"] != alta["alcaldia_id"]
+                    or " ".join(persona["nombre"].split()).casefold() != alta["nombre_normalizado"]):
+                raise ValueError("La ficha debe coincidir con el nombre y la alcaldía solicitados.")
+            if principal == adulto_id:
+                raise ValueError("Esta ficha ya está vinculada a la cuenta familiar.")
+        result = conn.execute(update(t).where(t.c.id == folio, t.c.estatus == "Pendiente")
+                              .values(adulto_id=adulto_id, estatus=estado, revisado_en=datetime.now()))
+    if result.rowcount != 1:
+        return False
+    st.cache_data.clear()
+    auditar("REVISAR_ALTA_FAMILIAR", "altas_familiares", folio, estado)
+    return True
 
 
 # ---- consentimiento / aviso de privacidad
@@ -294,19 +339,21 @@ def exportar_mis_datos(uid: int) -> dict:
     """Derecho de ACCESO: copia de los datos que el sistema guarda de la cuenta y, según el rol, de la persona atendida."""
     out = {}
     with get_engine().connect() as conn:
-        for nombre in ("usuarios", "consentimientos", "solicitudes_arco"):
+        for nombre in ("usuarios", "consentimientos", "solicitudes_arco", "altas_familiares"):
             t = metadata.tables[nombre]
             df = pd.read_sql(select(t).where((t.c.id if nombre == "usuarios" else t.c.usuario_id) == uid), conn)
             if nombre == "usuarios":
                 df = df.drop(columns=["password_hash"])
+            if nombre == "altas_familiares":
+                df = df.drop(columns=["nombre_normalizado"])
             out[nombre] = df.astype(str).to_dict("records")
     u = usuario()
-    if u and u.get("adulto_id"):
-        aid = u["adulto_id"]
+    if u and u["rol"] == "familiar":
+        ids = permitidos_adultos()
         for nombre in ("adultos", "signos_vitales", "solicitudes", "actividades"):
             t = metadata.tables[nombre]
             col = t.c.id if nombre == "adultos" else t.c.adulto_id
-            df = pd.read_sql(select(t).where(col == aid), get_engine())
+            df = pd.read_sql(select(t).where(col.in_(ids)), get_engine())
             if "telefono" in df:
                 df["telefono"] = df["telefono"].map(descifrar)
             out[nombre] = df.astype(str).to_dict("records")

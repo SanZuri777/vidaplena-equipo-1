@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 
 from core import (ESTATUS, ESTATUS_ACTIVOS, PRIORIDADES, SERVICIOS_SOL, insert_row, kpi_row, load,
                   page_header, selector_alcaldia, solicitudes_full, tabla, TODA, update_row, enlaces_rapidos)
+from views.altas_familiares import mostrar_altas
 
 page_header("Solicitudes", "Bandeja de solicitudes de cuidado: creación, asignación y seguimiento", "📝")
 s = solicitudes_full()
@@ -15,6 +16,7 @@ cu = load("cuidadores")
 ad = load("adultos")
 ad = ad[ad.id.isin(_seg.permitidos_adultos())]
 es_coord = _seg.rol() == "coordinacion"
+es_familiar = _seg.rol() == "familiar"
 nombres_cuidadores = cu.set_index("id").nombre
 
 kpi_row([("Pendientes", int((s.estatus == "Pendiente").sum()), "Esperan asignación", "red"),
@@ -23,10 +25,13 @@ kpi_row([("Pendientes", int((s.estatus == "Pendiente").sum()), "Esperan asignaci
          ("Completadas", int((s.estatus == "Completada").sum()), "Servicio finalizado", "green")])
 st.write("")
 
-if not len(ad):
+if ad.empty and not es_familiar:
     st.info("No tiene personas asignadas por ahora.")
     st.stop()
-tabs = st.tabs(["Bandeja", "Nueva solicitud"] + (["Gestionar"] if es_coord else []))
+etiquetas = ["Bandeja", "Nueva solicitud"] + (["Gestionar", "Altas familiares"] if es_coord else [])
+if es_familiar:
+    etiquetas.append("Registrar otra persona")
+tabs = st.tabs(etiquetas)
 tab1, tab2 = tabs[0], tabs[1]
 tab3 = tabs[2] if es_coord else None
 
@@ -48,23 +53,31 @@ with tab1:
     if st.download_button("Descargar CSV", t.to_csv(index=False).encode("utf-8"), "solicitudes.csv", "text/csv"):
         _seg.auditar("EXPORTAR", "solicitudes", "", f"{len(t)} filas")
 
+if es_coord or es_familiar:
+    with tabs[-1]:
+        mostrar_altas()
+
 with tab2:
     if _seg.rol() == "cuidador":
         st.info("Las nuevas solicitudes las crean la coordinación o la familia.")
         st.stop()
-    with st.form("nueva_sol", clear_on_submit=True):
-        nombres = dict(zip(ad.id, ad.nombre))
-        n1, n2 = st.columns(2)
-        aid = n1.selectbox("Adulto mayor", list(nombres), format_func=lambda i: nombres[i],
-                           index=list(nombres).index(st.session_state.get("adulto_id", ad.id.iloc[0])))
-        tipo = n2.selectbox("Servicio requerido", SERVICIOS_SOL)
-        prio = n1.selectbox("Prioridad", PRIORIDADES, index=1)
-        nota = n2.text_input("Notas")
-        if st.form_submit_button("Crear solicitud", type="primary"):
-            insert_row("solicitudes", adulto_id=int(aid), fecha_solicitud=datetime.now(), tipo_servicio=tipo,
-                       prioridad=prio, estatus="Pendiente", notas=nota.strip()[:250])
-            st.success("Solicitud creada en estatus Pendiente. La coordinación le asignará un cuidador.")
-            st.rerun()
+    if ad.empty:
+        st.info("Usa Registrar otra persona para solicitar el alta antes de pedir un servicio.")
+    else:
+        with st.form("nueva_sol", clear_on_submit=True):
+            nombres = dict(zip(ad.id, ad.nombre))
+            n1, n2 = st.columns(2)
+            activo = st.session_state.get("adulto_id")
+            aid = n1.selectbox("Adulto mayor", list(nombres), format_func=lambda i: nombres[i],
+                               index=list(nombres).index(activo) if activo in nombres else 0)
+            tipo = n2.selectbox("Servicio requerido", SERVICIOS_SOL)
+            prio = n1.selectbox("Prioridad", PRIORIDADES, index=1)
+            nota = n2.text_input("Notas")
+            if st.form_submit_button("Crear solicitud", type="primary"):
+                insert_row("solicitudes", adulto_id=int(aid), fecha_solicitud=datetime.now(), tipo_servicio=tipo,
+                           prioridad=prio, estatus="Pendiente", notas=nota.strip()[:250])
+                st.success("Solicitud creada en estatus Pendiente. La coordinación le asignará un cuidador.")
+                st.rerun()
 
 if tab3 is not None:
   with tab3:

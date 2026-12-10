@@ -187,6 +187,23 @@ Table("usuarios", metadata,
       Column("intentos_fallidos", Integer, default=0),
       Column("bloqueado_hasta", DateTime), Column("ultimo_acceso", DateTime), Column("creado", DateTime),
       CheckConstraint("rol IN ('coordinacion','familiar','cuidador')", name="ck_usuarios_rol"))
+Table("altas_familiares", metadata,
+      Column("id", Integer, primary_key=True),
+      Column("usuario_id", Integer, ForeignKey("usuarios.id"), nullable=False),
+      Column("nombre", String(120), nullable=False),
+      Column("nombre_normalizado", String(240), nullable=False),
+      Column("alcaldia_id", Integer, ForeignKey("alcaldias.id"), nullable=False),
+      Column("adulto_id", Integer, ForeignKey("adultos.id")),
+      Column("estatus", String(12), nullable=False),
+      Column("fecha", DateTime, nullable=False),
+      Column("revisado_en", DateTime),
+      CheckConstraint("(estatus = 'Aprobada' AND adulto_id IS NOT NULL) OR "
+                      "(estatus IN ('Pendiente', 'Rechazada') AND adulto_id IS NULL)", name="ck_alta_familiar"),
+      Index("ux_alta_familiar_vinculo", "usuario_id", "adulto_id", unique=True))
+altas_familiares = metadata.tables["altas_familiares"]
+alta_pendiente = altas_familiares.c.estatus == "Pendiente"
+Index("ux_alta_familiar_pendiente", altas_familiares.c.usuario_id, altas_familiares.c.nombre_normalizado,
+      altas_familiares.c.alcaldia_id, unique=True, postgresql_where=alta_pendiente, sqlite_where=alta_pendiente)
 Table("consentimientos", metadata,
       Column("id", Integer, primary_key=True),
       Column("usuario_id", Integer, ForeignKey("usuarios.id"), nullable=False),
@@ -265,6 +282,14 @@ def _asegurar_preferencias(eng):
 def asegurar_esquema_solicitudes():
     # Ejecutar aun cuando Streamlit conserve el motor de la versión anterior.
     _asegurar_preferencias(get_engine())
+
+
+@st.cache_resource(show_spinner=False)
+def asegurar_esquema_altas_familiares():
+    with get_engine().begin() as conn:
+        if conn.dialect.name == "postgresql":
+            conn.exec_driver_sql("SELECT pg_advisory_xact_lock(71232481)")
+        altas_familiares.create(conn, checkfirst=True)
 
 
 def asegurar_esquema():
